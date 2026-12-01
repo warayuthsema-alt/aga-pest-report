@@ -271,6 +271,14 @@ const siteObj = () => S.sites.find(s => s.id === S.siteId);
 // per-month settings: config.byMonth['YYYY-MM'] = full config used from that month onward; months before the first entry use the base config
 const cfgMonths = () => Object.keys((siteObj().config || {}).byMonth || {}).sort();
 function cfgKeyFor(m) { const ks = cfgMonths().filter(k => !m || k <= m); return ks.length ? ks[ks.length - 1] : null; }
+// this month's own station / check counts (sd(id).calc) override the site settings for the % formula
+function applyCalc(base, data) {
+  const c = JSON.parse(JSON.stringify(base || {}));
+  allSections(c).forEach(({ sec }) => { const o = (((data || {}).sec || {})[sec.id] || {}).calc; if (!o) return;
+    if (+o.stations > 0) sec.stations = +o.stations; if (+o.checks > 0) sec.checks = +o.checks; });
+  return c;
+}
+function baseSec(id) { let f = null; allSections(cfgFor(S.report.month)).forEach(({ sec }) => { if (sec.id === id) f = sec; }); return f || {}; }
 function cfgFor(m) { const b = siteObj().config || {}, k = cfgKeyFor(m); return k ? b.byMonth[k] : b; }
 
 async function init() {
@@ -375,8 +383,8 @@ function promptModal(title, html, getter, okText = 'ตกลง') {
 /* ---------------- load report ---------------- */
 async function loadReport(id) {
   S.report = await rpc('pr_get_report', { k: KEY, p_id: id });
-  S.cfg = cfgFor(S.report.month);
   S.data = S.report.data || {}; S.data.sec = S.data.sec || {}; S.data.meta = S.data.meta || {}; S.data.photos = S.data.photos || [];
+  S.cfg = applyCalc(cfgFor(S.report.month), S.data);
   const ms = fyMonths(S.report.month);
   // only months up to the report's own month: an older report must not show data from later months
   S.year = await rpc('pr_year', { k: KEY, p_site: S.siteId, p_from: ms[0], p_to: S.report.month }) || {};
@@ -474,12 +482,18 @@ function renderSecEditor() {
       </tbody></table>
       <div class="field" style="margin-top:8px"><label>หมายเหตุ <button class="btn sm" data-tnreset type="button">↺ ข้อความอัตโนมัติ</button></label><textarea data-tf="tableNote" spellcheck="true" lang="th" rows="3">${esc(String((d || {}).tableNote || '').trim() ? d.tableNote : autoTableNote(S.cfg, sec, S.data))}</textarea></div>
       <div class="row" style="margin-top:8px"><button class="btn sm" id="fillZero">ใส่ 0 ในช่องที่ว่าง (ไม่พบ)</button>
-      <span class="small muted">สถานีที่ใช้คำนวณ ${sec.stations} จุด × ตรวจ ${sec.checks} ครั้ง = ฐาน ${sec.stations * sec.checks}${sec.type === 'bait' ? ' · % = ก้อนที่ถูกกัดแทะ × 100 ÷ (' + sec.stations + ' สถานี × ' + sec.checks + ')' : ''}</span></div>`;
+      </div>
+      <div class="calcbox" style="margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fafafa">
+        <b>สูตรคำนวณเดือนนี้</b> <span class="small muted">(แก้ได้เฉพาะเดือนนี้ · ค่าตั้งค่า: ${baseSec(sec.id).stations} สถานี × ${baseSec(sec.id).checks} ครั้ง)</span>
+        <div class="row" style="gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap">จำนวนสถานี <input type="number" min="1" id="cSt" value="${sec.stations}" style="width:70px"> × ตรวจ <input type="number" min="1" id="cCk" value="${sec.checks}" style="width:56px"> ครั้ง
+        <button class="btn sm" id="cReset" type="button">↺ ใช้ค่าตั้งค่า</button></div>
+        <div id="cFormula" class="small" style="margin-top:4px"></div></div>`;
   }
   m.innerHTML = `<div class="card"><h2>${esc(sec.title)}</h2><div class="muted small">${esc(t.report)} · ${rows.length} แถว</div>
      <div class="stat" id="liveStat"></div>${table}</div>${textFields(sec)}`;
   const live = () => {
     const c = calc(cfg, sec, S.data);
+    const cf = $('#cFormula', m); if (cf) cf.innerHTML = `ร้อยละ = ${sec.type === 'bait' ? 'ก้อนที่ถูกกัดแทะ' : 'จำนวนที่พบ'} ${c.total} × 100 ÷ (${sec.stations} สถานี × ${sec.checks} ครั้ง = ${sec.stations * sec.checks}) = <b>${fmt2(c.pct)} %</b>`;
     $('#liveStat').innerHTML = `<div><span class="small muted">รวม</span><b>${c.total} ${t.unit}</b></div>${sec.type === 'bait' ? `<div><span class="small muted">สถานีที่ถูกกัดแทะ</span><b>${c.hitSt} / ${c.stations} สถานี</b></div>` : ''}<div><span class="small muted">คิดเป็นร้อยละ</span><b>${fmt2(c.pct)} %</b></div>
       <div><span class="small muted">ระดับความเสี่ยง</span><b><span class="badge lv${c.lv}" style="font-size:16px">${LV_NAME[c.lv]}</span></b></div>
       ${sec.type === 'ilt' ? `<div><span class="small muted">มากที่สุด</span><b>${c.top.map(p => p.row.code + ' (' + p.total + ')').join(', ') || '-'}</b></div>` : `<div><span class="small muted">จุดที่พบ</span><b>${c.hits.map(h => h.row.code).join(', ') || '-'}</b></div>`}`;
@@ -502,6 +516,12 @@ function renderSecEditor() {
   $$('[data-chk]', m).forEach(i => i.onchange = () => { const x = d.v[i.dataset.chk] = d.v[i.dataset.chk] || { c: Array(9).fill(null) }; x[i.dataset.f] = i.checked; markDirty(true); });
   // keyboard: Enter moves down
   $$('input[type=number]', m).forEach((i, idx, arr) => i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const cols = sec.type === 'ilt' ? 9 : 1; (arr[idx + cols] || arr[idx + 1])?.focus(); } });
+  const setCalc = () => { const b = baseSec(sec.id), st = +$('#cSt', m).value, ck = +$('#cCk', m).value;
+    if (st > 0) sec.stations = st; if (ck > 0) sec.checks = ck;
+    if (sec.stations == b.stations && sec.checks == b.checks) delete sd(sec.id).calc; else sd(sec.id).calc = { stations: sec.stations, checks: sec.checks };
+    markDirty(true); live(); };
+  ['#cSt', '#cCk'].forEach(q => { const i = $(q, m); if (i) i.oninput = setCalc; });
+  const cr = $('#cReset', m); if (cr) cr.onclick = () => { const b = baseSec(sec.id); $('#cSt', m).value = b.stations; $('#cCk', m).value = b.checks; setCalc(); };
   const fz = $('#fillZero', m); if (fz) fz.onclick = () => {
     $$('input[type=number]', m).forEach(i => { if (i.value === '') { i.value = 0; i.dispatchEvent(new Event('input')); } });
   };
@@ -942,6 +962,7 @@ function buildReport(el) {
   order.forEach(([fn, ...args]) => { if (fn === 'dev' || fn === 'summary' ? args[0].every(S2) : (fn === 'area' || fn === 'layout' || fn === 'photos' || S2(args[0]))) P[fn](...args); });
   if (cfg.wordMap) Object.entries(cfg.wordMap).forEach(([k, v]) => { const pre = v.slice(0, v.indexOf(k)); html = html.replace(new RegExp((pre ? '(?<!' + pre + ')' : '') + k, 'g'), v); });
   el.innerHTML = html;
+  let pn = 0; $$('.page', el).forEach(pg => { const sc = pg.dataset.sec || ''; if (sc === 'cover' || sc.startsWith('area_')) return; pn++; pg.insertAdjacentHTML('beforeend', `<div class="pgno">${pn}</div>`); });
   $$('.page', el).forEach(pg => pg.oncontextmenu = e => {
     if (S.role !== 'client') return;
     e.preventDefault(); const r = pg.getBoundingClientRect();
