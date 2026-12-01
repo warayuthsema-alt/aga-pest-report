@@ -218,7 +218,7 @@ function calc(cfg, sec, data) {
   const hits = per.filter(p => p.n > 0);
   const stations = Number(sec.stations) || rows.length;
   const hitSt = new Set(hits.map(h => h.row.code)).size;
-  const denom = stations * (Number(sec.checks) || 2);
+  const ex = exprVal(sec.denomExpr), denom = ex > 0 ? ex : stations * (Number(sec.checks) || 2);
   const pct = denom ? total / denom * 100 : 0;
   return { has, per, total, pct, lv: level(type, pct), hits, denom, hitSt, stations };
 }
@@ -272,10 +272,12 @@ const siteObj = () => S.sites.find(s => s.id === S.siteId);
 const cfgMonths = () => Object.keys((siteObj().config || {}).byMonth || {}).sort();
 function cfgKeyFor(m) { const ks = cfgMonths().filter(k => !m || k <= m); return ks.length ? ks[ks.length - 1] : null; }
 // this month's own station / check counts (sd(id).calc) override the site settings for the % formula
+// "29+28", "(29*2)", "57" -> number; anything else -> 0
+function exprVal(x) { const t = String(x || '').replace(/[×x]/g, '*').replace(/\s/g, ''); if (!t || !/^[\d+\-*/().]+$/.test(t)) return 0; try { const v = Function('return (' + t + ')')(); return isFinite(v) && v > 0 ? v : 0; } catch { return 0; } }
 function applyCalc(base, data) {
   const c = JSON.parse(JSON.stringify(base || {}));
   allSections(c).forEach(({ sec }) => { const o = (((data || {}).sec || {})[sec.id] || {}).calc; if (!o) return;
-    if (+o.stations > 0) sec.stations = +o.stations; if (+o.checks > 0) sec.checks = +o.checks; });
+    if (+o.stations > 0) sec.stations = +o.stations; if (+o.checks > 0) sec.checks = +o.checks; if (exprVal(o.expr) > 0) sec.denomExpr = o.expr; });
   return c;
 }
 function baseSec(id) { let f = null; allSections(cfgFor(S.report.month)).forEach(({ sec }) => { if (sec.id === id) f = sec; }); return f || {}; }
@@ -487,13 +489,14 @@ function renderSecEditor() {
         <b>สูตรคำนวณเดือนนี้</b> <span class="small muted">(แก้ได้เฉพาะเดือนนี้ · ค่าตั้งค่า: ${baseSec(sec.id).stations} สถานี × ${baseSec(sec.id).checks} ครั้ง)</span>
         <div class="row" style="gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap">จำนวนสถานี <input type="number" min="1" id="cSt" value="${sec.stations}" style="width:70px"> × ตรวจ <input type="number" min="1" id="cCk" value="${sec.checks}" style="width:56px"> ครั้ง
         <button class="btn sm" id="cReset" type="button">↺ ใช้ค่าตั้งค่า</button></div>
+        <div class="row" style="gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap">หรือใส่ฐานคำนวณเอง <input type="text" id="cEx" value="${esc(sec.denomExpr || '')}" placeholder="เช่น 29+28" style="width:140px"> <span class="small muted">(ถ้าใส่ จะใช้แทน สถานี × ครั้ง · ใช้ได้ + - × / และวงเล็บ)</span></div>
         <div id="cFormula" class="small" style="margin-top:4px"></div></div>`;
   }
   m.innerHTML = `<div class="card"><h2>${esc(sec.title)}</h2><div class="muted small">${esc(t.report)} · ${rows.length} แถว</div>
      <div class="stat" id="liveStat"></div>${table}</div>${textFields(sec)}`;
   const live = () => {
     const c = calc(cfg, sec, S.data);
-    const cf = $('#cFormula', m); if (cf) cf.innerHTML = `ร้อยละ = ${sec.type === 'bait' ? 'ก้อนที่ถูกกัดแทะ' : 'จำนวนที่พบ'} ${c.total} × 100 ÷ (${sec.stations} สถานี × ${sec.checks} ครั้ง = ${sec.stations * sec.checks}) = <b>${fmt2(c.pct)} %</b>`;
+    const cf = $('#cFormula', m); if (cf) cf.innerHTML = `ร้อยละ = ${sec.type === 'bait' ? 'ก้อนที่ถูกกัดแทะ' : 'จำนวนที่พบ'} ${c.total} × 100 ÷ (${exprVal(sec.denomExpr) > 0 ? esc(sec.denomExpr) : sec.stations + ' สถานี × ' + sec.checks + ' ครั้ง'} = ${c.denom}) = <b>${fmt2(c.pct)} %</b>${String(sec.denomExpr || '').trim() && !(exprVal(sec.denomExpr) > 0) ? ' <span class="red">สูตรฐานไม่ถูกต้อง — ใช้ สถานี × ครั้ง แทน</span>' : ''}`;
     $('#liveStat').innerHTML = `<div><span class="small muted">รวม</span><b>${c.total} ${t.unit}</b></div>${sec.type === 'bait' ? `<div><span class="small muted">สถานีที่ถูกกัดแทะ</span><b>${c.hitSt} / ${c.stations} สถานี</b></div>` : ''}<div><span class="small muted">คิดเป็นร้อยละ</span><b>${fmt2(c.pct)} %</b></div>
       <div><span class="small muted">ระดับความเสี่ยง</span><b><span class="badge lv${c.lv}" style="font-size:16px">${LV_NAME[c.lv]}</span></b></div>
       ${sec.type === 'ilt' ? `<div><span class="small muted">มากที่สุด</span><b>${c.top.map(p => p.row.code + ' (' + p.total + ')').join(', ') || '-'}</b></div>` : `<div><span class="small muted">จุดที่พบ</span><b>${c.hits.map(h => h.row.code).join(', ') || '-'}</b></div>`}`;
@@ -516,12 +519,12 @@ function renderSecEditor() {
   $$('[data-chk]', m).forEach(i => i.onchange = () => { const x = d.v[i.dataset.chk] = d.v[i.dataset.chk] || { c: Array(9).fill(null) }; x[i.dataset.f] = i.checked; markDirty(true); });
   // keyboard: Enter moves down
   $$('input[type=number]', m).forEach((i, idx, arr) => i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const cols = sec.type === 'ilt' ? 9 : 1; (arr[idx + cols] || arr[idx + 1])?.focus(); } });
-  const setCalc = () => { const b = baseSec(sec.id), st = +$('#cSt', m).value, ck = +$('#cCk', m).value;
-    if (st > 0) sec.stations = st; if (ck > 0) sec.checks = ck;
-    if (sec.stations == b.stations && sec.checks == b.checks) delete sd(sec.id).calc; else sd(sec.id).calc = { stations: sec.stations, checks: sec.checks };
+  const setCalc = () => { const b = baseSec(sec.id), st = +$('#cSt', m).value, ck = +$('#cCk', m).value, ex = ($('#cEx', m).value || '').trim();
+    if (st > 0) sec.stations = st; if (ck > 0) sec.checks = ck; sec.denomExpr = ex;
+    if (sec.stations == b.stations && sec.checks == b.checks && !ex) delete sd(sec.id).calc; else sd(sec.id).calc = { stations: sec.stations, checks: sec.checks, ...(ex ? { expr: ex } : {}) };
     markDirty(true); live(); };
-  ['#cSt', '#cCk'].forEach(q => { const i = $(q, m); if (i) i.oninput = setCalc; });
-  const cr = $('#cReset', m); if (cr) cr.onclick = () => { const b = baseSec(sec.id); $('#cSt', m).value = b.stations; $('#cCk', m).value = b.checks; setCalc(); };
+  ['#cSt', '#cCk', '#cEx'].forEach(q => { const i = $(q, m); if (i) i.oninput = setCalc; });
+  const cr = $('#cReset', m); if (cr) cr.onclick = () => { const b = baseSec(sec.id); $('#cSt', m).value = b.stations; $('#cCk', m).value = b.checks; $('#cEx', m).value = ''; setCalc(); };
   const fz = $('#fillZero', m); if (fz) fz.onclick = () => {
     $$('input[type=number]', m).forEach(i => { if (i.value === '') { i.value = 0; i.dispatchEvent(new Event('input')); } });
   };
