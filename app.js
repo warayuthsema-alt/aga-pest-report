@@ -378,7 +378,8 @@ async function loadReport(id) {
   S.cfg = cfgFor(S.report.month);
   S.data = S.report.data || {}; S.data.sec = S.data.sec || {}; S.data.meta = S.data.meta || {}; S.data.photos = S.data.photos || [];
   const ms = fyMonths(S.report.month);
-  S.year = await rpc('pr_year', { k: KEY, p_site: S.siteId, p_from: ms[0], p_to: ms[11] });
+  // only months up to the report's own month: an older report must not show data from later months
+  S.year = await rpc('pr_year', { k: KEY, p_site: S.siteId, p_from: ms[0], p_to: S.report.month }) || {};
   S.dirty = false;
 }
 
@@ -818,7 +819,7 @@ function page(inner, opts = {}) {
 function buildReport(el) {
   CHARTS.forEach(c => c.destroy()); CHARTS = []; PAGE_NO = 0;
   const cfg = S.cfg, r = S.report, d = S.data, md = d.meta || {}, s = siteObj();
-  const months = fyMonths(r.month), year = S.year; year[r.month] = d;
+  const months = fyMonths(r.month), year = {}; Object.keys(S.year || {}).filter(m => m <= r.month).forEach(m => { year[m] = S.year[m]; }); year[r.month] = d;
   const charts = [];
   let html = '';
   // cover
