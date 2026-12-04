@@ -1015,6 +1015,19 @@ function drawCharts(list) {
     cv.style.width = '100%'; cv.style.maxWidth = c.w + 'px'; cv.style.height = 'auto'; cv.style.display = 'block'; cv.style.margin = '0 auto';
     CHARTS.push(ch);
   });
+  fitPages();
+}
+// shrink charts on any page whose content runs past the paper edge, so nothing is cut off in the PDF
+function fitPages() {
+  const mm = 96 / 25.4;
+  $$('.page').forEach(pg => {
+    const cvs = $$('canvas', pg); if (!cvs.length) return;
+    const P = pg.classList.contains('P') || pg.classList.contains('portrait'), limit = ((P ? 297 : 210) - 10) * mm, top = pg.getBoundingClientRect().top;
+    let bottom = 0; [...pg.children].forEach(c => { if (c.classList.contains('pgno') || c.classList.contains('pin')) return; bottom = Math.max(bottom, c.getBoundingClientRect().bottom - top); });
+    let over = bottom - limit; if (over <= 0) return;
+    const per = Math.ceil(over / cvs.length) + 2;
+    cvs.forEach(cv => { const ch = CHARTS.find(c => c.canvas === cv); if (!ch) return; const h = Math.max(110, cv.clientHeight - per); ch.resize(cv.clientWidth, h); });
+  });
 }
 
 window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
