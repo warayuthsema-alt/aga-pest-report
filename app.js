@@ -893,7 +893,7 @@ function buildReport(el) {
     },
     layout: i => { const l = (cfg.layouts || [])[i]; if (!l || (l.month && l.month !== r.month)) return; const an = (cfg.areas.find(a => a.id === l.area) || {}).name || '';
       if (cfg.layoutBare) { html += page(`<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:186mm;border:0;display:block;margin:0 auto">`, { sec: 'layout_' + i, label: 'แผนผัง: ' + l.title }); return; }
-      html += page(pageHead(l.title, an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager">
+      html += page(pageHead(l.title, an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:148mm">
       <div class="small" style="margin-top:4px">ผู้จัดทำ (Organizer): ${esc(md.preparedBy || cfg.preparedBy || '')} · ผู้อนุมัติ (Approver): ${esc(md.approver || cfg.approver || '')} · ลูกค้า (Customer): ${r.approved_by ? esc(r.approved_by) : '................................'}</div>`, { sec: 'layout_' + i, label: 'แผนผัง: ' + l.title }); },
     table: (id, withChart) => {
       const sec = S2(id), t = TYPES[sec.type], k = countData(sec), area = A2(sec), ci = months.indexOf(r.month);
