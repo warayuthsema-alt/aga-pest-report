@@ -264,6 +264,33 @@ function secText(sec, d, field) {
   return '';
 }
 
+/* ---------------- quarterly report helpers ---------------- */
+// FY quarters: Q1 ต.ค.-ธ.ค., Q2 ม.ค.-มี.ค., Q3 เม.ย.-มิ.ย., Q4 ก.ค.-ก.ย.
+const qOf = m => Math.floor(fyMonths(m).indexOf(m) / 3);
+const qMonths = (fy0, i) => fyMonths(fy0).slice(i * 3, i * 3 + 3);
+const qRange = (fy0, i) => { const ms = qMonths(fy0, i); return `${TH_MS[ym(ms[0]).m - 1]} - ${TH_MS[ym(ms[2]).m - 1]} ${String(ym(ms[2]).y + 543).slice(2)}`; };
+const qRangeLong = (fy0, i) => { const ms = qMonths(fy0, i); return `${TH_M[ym(ms[0]).m - 1]} - ${TH_M[ym(ms[2]).m - 1]} ${ym(ms[2]).y + 543}`; };
+// run fn as if the open report were month m (row lists and formulas follow that month's settings)
+function atMonth(m, fn) { const keep = S.report; S.report = Object.assign({}, keep, { month: m }); try { return fn(); } finally { S.report = keep; } }
+// one month's result for a section, with that month's own settings and formula overrides
+function monthCalc(id, m) {
+  const data = (S.year || {})[m]; if (!data) return null;
+  const cfgM = applyCalc(cfgFor(m), data), secM = findSec(cfgM, id); if (!secM) return null;
+  const c = atMonth(m, () => calc(cfgM, secM, data)); return c.has ? c : null;
+}
+// quarter i of the FY: per-row sums, totals, % (Σ found ÷ Σ each month's base), months each row was hit
+function qAgg(id, i) {
+  const Q = S.quarter, out = { has: false, months: 0, total: 0, denom: 0, row: {}, hitM: {}, cat: INSECTS.map(() => 0) };
+  qMonths(Q.fy0, i).filter(m => m <= Q.end).forEach(m => { const c = monthCalc(id, m); if (!c) return;
+    out.has = true; out.months++; out.total += c.total; out.denom += c.base || c.denom || 0;
+    c.per.forEach(p => { const k = p.row.id;
+      if (c.cat) { const a = out.row[k] || (out.row[k] = INSECTS.map(() => 0)); INSECTS.forEach((_, j) => { a[j] += Number(p.c[j]) || 0; }); if (p.total > 0) out.hitM[k] = (out.hitM[k] || 0) + 1; }
+      else { out.row[k] = (out.row[k] || 0) + p.n; if (p.n > 0) out.hitM[k] = (out.hitM[k] || 0) + 1; } });
+    if (c.cat) c.cat.forEach((n, j) => { out.cat[j] += n; }); });
+  out.pct = out.has && out.denom ? out.total / out.denom * 100 : null;
+  return out;
+}
+
 /* ---------------- state ---------------- */
 const S = { boot: null, role: null, sites: [], siteId: null, cfg: null, reports: [], links: [], report: null, data: null, year: {}, view: 'list', secId: null, dirty: false };
 const app = () => $('#app');
@@ -333,7 +360,7 @@ const stBadge = s => `<span class="badge st-${s}">${STATUS[s] || s}</span>`;
 
 /* ---------------- list view ---------------- */
 function renderList() {
-  S.view = 'list'; location.hash = ''; S.report = null;
+  S.view = 'list'; location.hash = ''; S.report = null; S.quarter = null;
   const s = siteObj(); const adv = S.role === 'advance';
   const tabs = adv ? `<div class="tabs">${S.sites.map(x => `<div class="tab ${x.id === S.siteId ? 'on' : ''}" data-tabsite="${x.id}">${x.id === 'pel' ? 'PEL — ห้องปฏิบัติการสกัดสารฯ' : 'มูลนิธิทันตนวัตกรรมฯ'}</div>`).join('')}</div>` : '';
   const rows = S.reports.map(r => `<tr>
@@ -347,7 +374,7 @@ function renderList() {
   app().innerHTML = `<div class="wrap">${tabs}
     <div class="card"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${esc(s.name)}${s.id === 'pel' ? ' — PEL' : ''}</h2>
       <div class="muted small">เลขที่สัญญา ${esc(S.cfg.contract || '-')} · ${(S.cfg.areas || []).map(a => esc(a.name)).join(' · ')}</div></div>
-      ${adv ? `<div class="row"><button class="btn" id="btnSettings">⚙️ ตั้งค่าจุดติดตั้ง/แผนผัง</button><button class="btn pri" id="btnNew">＋ สร้างรายงานเดือนใหม่</button></div>` : ''}</div></div>
+      ${adv ? `<div class="row"><button class="btn" id="btnSettings">⚙️ ตั้งค่าจุดติดตั้ง/แผนผัง</button><button class="btn" id="btnQuarter">📊 รายงานไตรมาส</button><button class="btn pri" id="btnNew">＋ สร้างรายงานเดือนใหม่</button></div>` : ''}</div></div>
     <div class="card"><table class="list"><thead><tr><th>ประจำเดือน</th><th>สถานะ</th><th>โน้ตจากลูกค้า</th><th>วันที่</th><th></th></tr></thead>
     <tbody>${rows || `<tr><td colspan="5" class="muted" style="text-align:center;padding:30px">${adv ? 'ยังไม่มีรายงาน — กด "สร้างรายงานเดือนใหม่"' : 'ยังไม่มีรายงานที่ส่งมาให้ตรวจ'}</td></tr>`}</tbody></table></div>
     ${linkCard}</div>`;
@@ -355,7 +382,7 @@ function renderList() {
   $$('[data-edit]').forEach(b => b.onclick = () => openEdit(b.dataset.edit));
   $$('[data-view]').forEach(b => b.onclick = () => openView(b.dataset.view));
   $$('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast('คัดลอกลิงก์แล้ว'); });
-  if (adv) { $('#btnNew').onclick = newReport; $('#btnSettings').onclick = renderSettings; }
+  if (adv) { $('#btnNew').onclick = newReport; $('#btnSettings').onclick = renderSettings; $('#btnQuarter').onclick = pickQuarter; }
 }
 async function newReport() {
   const last = S.reports[0]?.month; const def = last ? addMonth(last, 1) : keyOf(new Date().getFullYear(), new Date().getMonth() + 1);
@@ -384,6 +411,7 @@ function promptModal(title, html, getter, okText = 'ตกลง') {
 
 /* ---------------- load report ---------------- */
 async function loadReport(id) {
+  S.quarter = null;
   S.report = await rpc('pr_get_report', { k: KEY, p_id: id });
   S.data = S.report.data || {}; S.data.sec = S.data.sec || {}; S.data.meta = S.data.meta || {}; S.data.photos = S.data.photos || [];
   S.cfg = applyCalc(cfgFor(S.report.month), S.data);
@@ -762,6 +790,32 @@ async function openView(id, fromEdit, doPrint) {
   buildReport($('#report'));
   if (doPrint) setTimeout(printReport, 900);
 }
+/* ---------------- quarterly report (built from the monthly reports of that quarter) ---------------- */
+async function pickQuarter() {
+  const qs = []; S.reports.map(r => r.month).forEach(m => { const fy0 = fyMonths(m)[0], qi = qOf(m), k = fy0 + '|' + qi; if (!qs.find(x => x.k === k)) qs.push({ k, fy0, qi }); });
+  if (!qs.length) { toast('ยังไม่มีรายงานรายเดือน', true); return; }
+  qs.sort((a, b) => b.k.localeCompare(a.k));
+  const k = await promptModal('รายงานไตรมาส', `<div class="field"><label>เลือกไตรมาส</label><select id="pmQ">${qs.map(q => `<option value="${q.k}">ไตรมาส ${q.qi + 1} (${qRangeLong(q.fy0, q.qi)}) · ${fyLabel(q.fy0)}</option>`).join('')}</select></div>
+    <div class="small muted">ระบบรวมข้อมูลจากรายงานรายเดือนของไตรมาสนั้นให้อัตโนมัติ (ร้อยละ = ผลรวมที่พบ × 100 ÷ ฐานคำนวณของแต่ละเดือนรวมกัน) ข้อเสนอแนะ/หมายเหตุใช้ของเดือนล่าสุดในไตรมาส</div>`, () => $('#pmQ').value, 'เปิดรายงาน');
+  if (!k) return; const [fy0, qi] = k.split('|'); openQuarter(fy0, +qi);
+}
+async function openQuarter(fy0, qi) {
+  app().innerHTML = '<div class="loading">กำลังรวมข้อมูลไตรมาส...</div>';
+  const ms = qMonths(fy0, qi);
+  S.year = await rpc('pr_year', { k: KEY, p_site: S.siteId, p_from: fyMonths(fy0)[0], p_to: ms[2] }) || {};
+  const have = ms.filter(m => S.year[m]); if (!have.length) { toast('ไตรมาสนี้ยังไม่มีข้อมูล', true); renderList(); return; }
+  const last = have[have.length - 1], data = S.year[last]; data.sec = data.sec || {}; data.meta = data.meta || {}; data.photos = [];
+  S.report = { id: null, month: last, status: '', notes: [], data }; S.data = data; S.cfg = applyCalc(cfgFor(last), data);
+  S.quarter = { fy0, qi, end: ms[2], months: have, label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
+  S.view = 'quarter';
+  app().innerHTML = `<div class="wrap" style="max-width:none"><div class="actionbar noprint" style="max-width:1280px;margin:0 auto">
+      <button class="btn" id="qBack">← รายการรายงาน</button><b style="font-size:17px">รายงานประจำไตรมาส ${qi + 1} (${qRangeLong(fy0, qi)})</b>
+      <span class="small muted">รวมจาก ${have.map(monthLong).join(', ')}${have.length < 3 ? ' — ยังไม่ครบ 3 เดือน' : ''}</span><span style="flex:1"></span>
+      <button class="btn pri" id="vPdf">📄 ส่งออก PDF</button></div><div class="report" id="report"></div></div>`;
+  $('#qBack').onclick = async () => { S.quarter = null; await loadList(); renderList(); };
+  $('#vPdf').onclick = printReport;
+  buildReport($('#report'));
+}
 async function waitImages(root) {
   // wait until every layout/photo image is fully loaded + decoded, so the PDF never gets blank layout pages
   const imgs = $$('img', root || document);
@@ -777,7 +831,7 @@ async function printReport() {
   if (bt) { bt.disabled = false; bt.innerHTML = bt0; }
   if (bad) toast(`มีรูป ${bad} รูปโหลดไม่สำเร็จ — ลองกด Ctrl+F5 แล้วส่งออกอีกครั้ง`);
   const old = document.title; const s = siteObj();
-  document.title = `รายงานกำจัดสัตว์พาหะ_${s.id === 'pel' ? 'PEL' : 'มูลนิธิทันตนวัตกรรม'}_${monthLong(S.report.month).replace(' ', '_')}`;
+  document.title = `รายงานกำจัดสัตว์พาหะ_${s.id === 'pel' ? 'PEL' : 'มูลนิธิทันตนวัตกรรม'}_${S.quarter ? 'ไตรมาส' + (S.quarter.qi + 1) + '_' + qRange(S.quarter.fy0, S.quarter.qi).replace(/ /g, '') : monthLong(S.report.month).replace(' ', '_')}`;
   window.print(); setTimeout(() => document.title = old, 1000);
 }
 async function approve() {
@@ -827,7 +881,7 @@ function allNotesModal() {
 function pageHead(title, sub) {
   const s = siteObj(), cfg = S.cfg;
   return `<div class="ph"><img src="logo.png"><div class="t"><div class="c">บริษัท แอ๊ดวานซ์ กรุ๊ป เอเซีย จำกัด Advance Group Asia Co.,Ltd.</div><div class="c">${esc(cfg.name || s.name)}</div>
-    ${title ? `<div class="h">${esc(title)}</div>` : ''}${sub ? `<div class="h">บริเวณ${esc(sub)}</div>` : ''}<div class="m">ประจำเดือน ${monthLong(S.report.month)}</div></div><img src="client-logo.png" alt=""></div>`;
+    ${title ? `<div class="h">${esc(title)}</div>` : ''}${sub ? `<div class="h">บริเวณ${esc(sub)}</div>` : ''}<div class="m">${S.quarter ? S.quarter.label : 'ประจำเดือน ' + monthLong(S.report.month)}</div></div><img src="client-logo.png" alt=""></div>`;
 }
 let PAGE_NO = 0;
 const noteBase = n => String(n.section || 'general').split('|')[0];
@@ -848,10 +902,10 @@ function buildReport(el) {
   // cover
   const isPel = s.id === 'pel';
   html += page(`<div class="cover"><div class="bar"></div><div class="logos"><img class="logo" src="logo.png"><img class="logo" src="client-logo.png"></div><div class="big">รายงานปฏิบัติงานกำจัดสัตว์พาหะ</div>
-     <div class="ct">เลขที่สัญญา ${esc(md.contract || cfg.contract || '')}</div><div class="ln">ประจำเดือน ${monthLong(r.month)}</div><div class="ln">เสนอ</div>
+     <div class="ct">เลขที่สัญญา ${esc(md.contract || cfg.contract || '')}</div>${S.quarter ? `<div class="ln">ประจำไตรมาสที่ ${S.quarter.qi + 1}</div><div class="ln">${qRangeLong(S.quarter.fy0, S.quarter.qi)}</div>` : `<div class="ln">ประจำเดือน ${monthLong(r.month)}</div>`}<div class="ln">เสนอ</div>
      <div class="ln"><b>${esc(cfg.name)}</b></div>${isPel ? `<div class="ln">บริเวณ${esc(cfg.areas[0].name)}</div>` : ''}
      <div class="ln" style="margin-top:10px">จัดทำโดย</div><div class="ln"><b>${esc(md.preparedBy || cfg.preparedBy || '')}</b></div><div class="ln">${esc(md.preparedRole || cfg.preparedRole || '')}</div>
-     ${r.status === 'approved' && !cfg.noStamp ? `<div style="margin-top:8px"><span class="stamp">✓ ลูกค้าตรวจแล้ว ${thDate(r.approved_at)}${r.approved_by ? ' — ' + esc(r.approved_by) : ''}</span></div>` : ''}
+     ${!S.quarter && r.status === 'approved' && !cfg.noStamp ? `<div style="margin-top:8px"><span class="stamp">✓ ลูกค้าตรวจแล้ว ${thDate(r.approved_at)}${r.approved_by ? ' — ' + esc(r.approved_by) : ''}</span></div>` : ''}
      <img class="wave" src="wave.png" alt=""></div>`, { sec: 'cover', label: 'หน้าปก', cls: 'portrait' });
   // ---- page renderers (orientation P = portrait, default landscape) ----
   const S2 = id => findSec(cfg, id), A2 = sec => cfg.areas.find(a => a.sections.includes(sec));
@@ -945,6 +999,73 @@ function buildReport(el) {
       const data = months.map(m => { const x = sv(m)[rw.id]; return x && x.c ? sum(x.c) : null; });
       charts.push({ id, type: 'line', labels: months.map(m => TH_MS[ym(m).m - 1]), sets: [{ label: 'Total', data, color: '#1f4e9d' }], max: 250, w: o === 'P' ? 900 : 500, h: o === 'P' ? 230 : 190 });
       return `<div class="chartbox"><table class="rt"><tr><th class="l" style="width:150px;color:#fff;font-weight:700">เครื่องดักแมลงเครื่องที่ ${esc(rw.code)}</th>${months.map(m => `<th class="mo">${TH_MS[ym(m).m - 1]}</th>`).join('')}</tr><tr><td><b>Total</b></td>${data.map(v => `<td>${v ?? ''}</td>`).join('')}</tr></table><div class="ct" style="margin-top:3px">ผลเครื่องดักแมลง ${esc(rw.code)} ${esc(rw.loc)}</div><canvas id="${id}"></canvas></div>`; }).join('')}</div>`;
+  }
+  if (S.quarter) {
+    const Q = S.quarter, QI = [0, 1, 2, 3], qa = {}, AG = (id, i) => (qa[id + i] = qa[id + i] || qAgg(id, i));
+    const qHead = `<th rowspan="2" style="width:48px">หมายเลข<br>สถานี</th><th rowspan="2">พื้นที่</th><th colspan="4" class="mo">${fyLabel(Q.fy0)}</th><th rowspan="2">รวม</th></tr><tr>${QI.map(i => `<th class="mo ${i === Q.qi ? 'cur' : ''}">ไตรมาส ${i + 1}<br><span class="small">${qRange(Q.fy0, i)}</span></th>`).join('')}`;
+    const qPctAll = id => { const a = QI.map(i => AG(id, i)), t = sum(a.map(x => x.total)), dn = sum(a.map(x => x.denom)); return dn ? t / dn * 100 : 0; };
+    const qChart = (sec, title) => { const cid = 'qch_' + sec.id + '_' + PAGE_NO, vals = QI.map(i => AG(sec.id, i).pct);
+      charts.push({ id: cid, type: 'line', labels: QI.map(i => 'ไตรมาส ' + (i + 1)), sets: [{ label: 'Total', data: vals, color: '#1f4e9d' }], max: 100, w: 1000, h: 230 });
+      return `<div class="chartbox"><div class="ct">${esc(title || TYPES[sec.type].chart)}</div><canvas id="${cid}"></canvas><table class="rt" style="margin-top:4px"><tr><th class="mo"></th>${QI.map(i => `<th class="mo">ไตรมาส ${i + 1}</th>`).join('')}</tr><tr><td><b>Total</b></td>${vals.map(v => `<td>${v === null ? '' : fmt2(v)}</td>`).join('')}</tr></table></div>`; };
+    // note for the quarter being reported: which stations were hit, and for how many of its months
+    const qNote = sec => { const t = TYPES[sec.type], a = AG(sec.id, Q.qi), st = Number(sec.stations) || secRows(cfg, sec).length, rows = secRows(cfg, sec, 'fy');
+      const pct = a.pct === null ? 0 : a.pct, code = id => (rows.find(x => x.id === id) || {}).code || id;
+      const hit = Object.keys(a.hitM);
+      if (sec.type === 'ilt') return a.total > 0 ? `พบแมลงติดเครื่องดักแมลงทั้งหมด ${a.total} ตัว คิดเป็นร้อยละ ${fmt2(pct)} % ของการติดกับดักทั้งหมด จากเครื่องดักแมลงทั้งหมด ${st} เครื่อง` : `ไม่พบแมลงติดเครื่องดักแมลง จากเครื่องดักแมลงทั้งหมด ${st} เครื่อง`;
+      if (!a.total) return `${t.noneWord} คิดเป็นร้อยละ 0.00 % ${t.of} จาก${t.trapWord}ทั้งหมด ${st} สถานี (จุด)`;
+      const lines = [];
+      if (sec.type === 'bait') { [3, 2, 1].forEach(k => { const ids = hit.filter(id => a.hitM[id] === k); if (ids.length) lines.push(`${t.hitWord}${a.months > 1 ? 'ต่อเนื่อง ' + k + ' เดือน' : ''} จำนวน ${ids.length} จุด คือ จุดที่ ${ids.map(code).join(', ')}`); });
+        lines.push(`คิดเป็นร้อยละ ${fmt2(pct)} % ${t.of} จาก${t.trapWord}ทั้งหมด ${st} สถานี (จุด)`); return lines.join('\n'); }
+      return `${t.hitWord} จำนวน ${a.total} ${t.unit} ที่จุด ${hit.map(id => code(id) + (a.row[id] > 1 ? ` (${a.row[id]} ${t.unit})` : '')).join(', ')}\nคิดเป็นร้อยละ ${fmt2(pct)} % ${t.of} จาก${t.trapWord}ทั้งหมด ${st} สถานี (จุด)`; };
+    const qLv = sec => level(sec.type, AG(sec.id, Q.qi).pct || 0);
+    Object.assign(P, {
+      table: (id, withChart) => { const sec = S2(id), t = TYPES[sec.type], area = A2(sec), rows = secRows(cfg, sec, 'fy');
+        const rq = rows.map(rw => ({ rw, q: QI.map(i => { const a = AG(id, i); return a.has ? (a.row[rw.id] || 0) : null; }) })).map(x => Object.assign(x, { tot: sum(x.q) }));
+        const tq = QI.map(i => AG(id, i).has ? AG(id, i).total : null), hq = QI.map(i => AG(id, i).has ? Object.keys(AG(id, i).hitM).map(k => (rows.find(x => x.id === k) || {}).code).filter((v, j, arr) => v && arr.indexOf(v) === j).length : null);
+        const head = `<table class="rt"><thead><tr>${qHead}</tr></thead><tbody>`;
+        const rowHtml = x => `<tr ${rowSt(x.rw)}><td><b>${esc(x.rw.code)}</b></td><td class="l">${locHtml(sec)(x.rw)}</td>${x.q.map((v, i) => `<td class="${i === Q.qi ? 'cur' : ''}">${v ?? ''}</td>`).join('')}<td>${x.tot}</td></tr>`;
+        const foot = `<tr class="tot"><td colspan="2">${esc(t.totalLabel)}</td>${tq.map(v => `<td>${v ?? ''}</td>`).join('')}<td>${sum(tq)}</td></tr>
+          ${sec.type === 'bait' ? `<tr class="tot"><td colspan="2">จำนวนสถานีที่ถูกกัดแทะ (จาก ${sec.stations} สถานี)</td>${hq.map(v => `<td>${v ?? ''}</td>`).join('')}<td></td></tr>` : ''}
+          <tr class="pct"><td colspan="2">คิดเป็นร้อยละ (${esc(t.of)})</td>${QI.map(i => `<td>${AG(id, i).pct === null ? '' : fmt2(AG(id, i).pct)}</td>`).join('')}<td>${fmt2(qPctAll(id))}</td></tr></tbody></table>`;
+        const note = `<div class="rnote"><b>หมายเหตุ :</b> ${colorize(cfg, sec, d, nl(qNote(sec)))}</div>`;
+        const PER = 20, chunks = []; for (let i = 0; i < rq.length; i += PER) chunks.push(rq.slice(i, i + PER));
+        chunks.forEach((ch, i) => { const last = i === chunks.length - 1;
+          html += page((i ? '' : pageHead(sec.report || t.report, area.name)) + head + ch.map(rowHtml).join('') + (last ? foot + note + (withChart && rq.length <= 12 ? qChart(sec) : '') : '</tbody></table>'), { sec: sec.id, label: lblOf(sec) }); }); },
+      chart: id => { const sec = S2(id); html += page(pageHead('กราฟสรุป' + TYPES[sec.type].name + ' — ' + sec.title, A2(sec).name) + qChart(sec), { sec: sec.id, label: lblOf(sec) }); },
+      summary: ids => { const secs = ids.map(S2), area = A2(secs[0]), sec = secs[0], t = TYPES[sec.type], lv = Math.max(...secs.map(qLv));
+        const blk = secs.map((x, i) => { const tx = TYPES[x.type], ql = qLv(x), a = AG(x.id, Q.qi), txt = qNote(x) + `\nระดับความเสี่ยง${LV_NAME[ql]}`;
+          return `<div class="sumh">${i + 1}.สรุปผลการตรวจเช็ค${cfg.sumTitleOnly ? '' : esc(tx.name) + ' '}${esc(x.title.replace(/\s*\([A-Z]\)$/, ''))} ${esc(area.name)}</div>
+          <div class="sumblk"><div class="k n">จำนวนสถานี</div><div class="v">${x.stations} สถานี</div>
+          <div class="k n">จำนวนการตรวจเช็ค</div><div class="v">${x.checks || 2} ครั้ง/เดือน (ตรวจเช็ครอบบริการ และรอบติดตามผล) · ${a.months} เดือน</div>
+          <div class="k">สรุป</div><div class="v">การเข้าทำบริการ ประจำไตรมาส ${Q.qi + 1} ${qRange(Q.fy0, Q.qi)} (รอบบริการ และรอบติดตามผล)</div>
+          <div class="k n">แสดงว่า</div><div class="v">${colorize(cfg, x, d, nl(txt)).replace(/(ระดับความเสี่ยง\S+)/, '<b>$1</b>')}</div>
+          <div class="k">หมายเหตุ</div><div class="v">${nl(secText(x, d, 'remark'))}</div></div>`; }).join('');
+        html += page(pageHead('', null, true) + blk + `
+          <div class="recs"><b><u>การปรับปรุงแก้ไข/ข้อเสนอแนะ</u></b><div class="who">โดย บริษัท แอ๊ดวานซ์ กรุ๊ป เอเซีย จำกัด</div><div class="txt">${nl(secText(sec, d, 'recAGA'))}</div>
+          <div class="who">โดย ${esc(cfg.name)}</div><div class="txt">${nl(secText(sec, d, 'recClient'))}</div></div>
+          <div class="sumh" style="margin-top:8px"><u>เกณฑ์กำหนดความเสี่ยงในพื้นที่ ${esc(t.critName)}</u></div>
+          <table class="crit"><thead><tr><th style="width:44px">ลำดับ</th><th style="width:100px">%</th><th style="width:80px">ระดับความเสี่ยง</th><th>การประเมิน</th></tr></thead><tbody>
+          ${[0, 1, 2, 3].map(i => `<tr class="${i === lv ? 'on' : ''}"><td class="lv">${i + 1}</td><td class="lv">${critRange(sec.type, i)}</td><td class="lv">${LV_NAME[i]}</td><td>${CRIT_DESC[i]}</td></tr>`).join('')}</tbody></table>`,
+          { sec: 'sum_' + ids.join('_'), label: 'สรุปผล ' + secs.map(x => x.title).join(', '), cls: 'P' }); },
+      iltTable: (id, o) => { const sec = S2(id), area = A2(sec), a = AG(id, Q.qi), rows = secRows(cfg, sec, 'fy').filter(rw => a.row[rw.id] || secRows(cfg, sec).includes(rw));
+        const per = rows.map(rw => { const c = a.row[rw.id] || INSECTS.map(() => 0); return { rw, c, total: sum(c) }; });
+        const tbl = `<table class="rt"><thead><tr><th>No.</th><th>พื้นที่ทำบริการ</th>${INSECTS.map(x => `<th>${x}</th>`).join('')}<th>รวมจำนวน<br>แมลง(ตัว)</th></tr></thead><tbody>
+          ${per.map(p => `<tr ${rowSt(p.rw)}><td><b>${esc(p.rw.code)}</b></td><td class="l">${locHtml(sec)(p.rw)}</td>${p.c.map(n => `<td>${n}</td>`).join('')}<td><b>${p.total}</b></td></tr>`).join('')}
+          <tr class="tot"><td colspan="2">รวม</td>${a.cat.map(n => `<td>${n}</td>`).join('')}<td>${a.total}</td></tr>
+          <tr class="pct"><td colspan="11">คิดเป็นร้อยละ (ของการติดทั้งหมด)</td><td>${a.pct === null ? '' : fmt2(a.pct)}</td></tr></tbody></table>`;
+        html += page(pageHead(TYPES.ilt.report + ' ' + area.name, null) + tbl + `<div class="rnote"><b>หมายเหตุ :</b> ${nl(qNote(sec))}</div>`, { sec: sec.id, label: lblOf(sec), cls: o === 'P' ? 'P' : '' }); },
+      iltMach: (id, from, n, o) => { if (from) return; const sec = S2(id);
+        html += page(pageHead('กราฟสรุปการตรวจติดตามแมลง ' + Q.label, A2(sec).name) + qChart(sec, 'กราฟแสดงผลเครื่องดักแมลง รายไตรมาส (%)'), { sec: 'qilt_' + sec.id, label: lblOf(sec), cls: o === 'P' ? 'P' : '' }); },
+      iltBar: (id, o) => { const sec = S2(id), area = A2(sec), a = AG(id, Q.qi), rows = secRows(cfg, sec, 'fy').filter(rw => a.row[rw.id]), gid = 'qbar_' + sec.id + '_' + PAGE_NO;
+        charts.push({ id: gid, type: 'bar', labels: rows.map(rw => rw.code), tickColors: rows.map(() => '#000'), tickBold: true, sets: INSECTS.map((n2, i) => ({ label: n2, data: rows.map(rw => a.row[rw.id][i] || 0), color: INS_COLORS[i] })), w: 1000, h: o === 'P' ? 420 : 260, legend: true });
+        const top = rows.map(rw => ({ rw, t: sum(a.row[rw.id]) })).filter(x => x.t > 0).sort((x, y) => y.t - x.t).slice(0, 3), st = secRows(cfg, sec).length;
+        const an = [`สรุปประจำไตรมาส ${Q.qi + 1} ${qRange(Q.fy0, Q.qi)} จากการตรวจจำนวน ${st} เครื่อง พบทั้งหมด ${a.total} ตัว`].concat(top.length ? [`จุดติดตั้งเครื่องที่ ${top.map(x => x.rw.code).join(', ')} มีแมลงติดมากที่สุด ตามลำดับ`, ...top.map(x => `เครื่องที่ ${x.rw.code} มีแมลงติดกับดักทั้งหมด ${x.t} ตัว`), `ทีม AGA ต้องเฝ้าระวังบริเวณเครื่องที่ ${top[0].rw.code} มากที่สุด เนื่องจากพบแมลงติดกับดักมากกว่าจุดอื่น`] : ['ไม่พบแมลงติดเครื่องดักแมลงในไตรมาสนี้']).join('\n');
+        html += page(pageHead(`กราฟสรุปผลเครื่องดักแมลง ประจำไตรมาสที่ ${Q.qi + 1} ${qRange(Q.fy0, Q.qi)}`, 'ทำบริการ ณ ' + area.name, true) + `<div class="chartbox"><canvas id="${gid}"></canvas></div>`
+          + `<div class="sumblk" style="margin-top:8px"><div class="k">วิเคราะห์ปัญหา</div><div class="v">${colorize(cfg, sec, d, nl(an))}</div>
+             <div class="k">คำแนะนำการป้องกัน</div><div class="v">${nl(d.sec[sec.id]?.prevent ?? '1. แนะนำปิดประตูทุกครั้งเมื่อไม่ใช้งาน เพื่อช่วยลดปัญหาแมลงบินเข้าสู่พื้นที่\n2. การสุขาภิบาลทำความสะอาด เช่น การล้างพื้นในจุดทิ้งขยะหรือโรงอาหาร')}</div>
+             <div class="k">การแก้ไขโดย AGA</div><div class="v">${nl(d.sec[sec.id]?.fix ?? 'รูปแบบการแก้ไขปัญหาแมลง ได้แก่\n1. ฉีดพ่นสารเคมีกำจัดตัวหนอนและตัวเต็มวัย\n2. การอบละอองเคมี\n3. การอบควันเคมีรอบนอก เช่น ท่อระบายน้ำ จุดทิ้งขยะ และตามพุ่มไม้\n4. แผ่นกาวเหนียวหรือริบบิ้นกาว')}</div></div>`, { sec: 'bar_' + sec.id, label: 'กราฟสรุปเครื่องดักแมลง ' + area.name, cls: o === 'P' ? 'P' : '' }); },
+      photos: () => {}
+    });
   }
   // page order copied from the customer's original PDF reports
   const L = n => Array.from({ length: n }, (_, i) => i);
