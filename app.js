@@ -85,18 +85,19 @@ function colorBreak(cfg, sec, d) {
 function codeColors(cfg, sec, d) {
   const rows = secRows(cfg, sec), v = secVals(cfg, sec, d || {}), ilt = sec.type === 'ilt', rc = cfg.rowColors || {}, m = {};
   const val = rw => ilt ? sum(((v[rw.id] || {}).c || []).map(Number).filter(n => !isNaN(n))) : (Number(v[rw.id]) || 0);
-  rows.forEach(rw => { const c = rc[rw.id]; if (!c) return; const k = rw.code.replace(/\s/g, ''), hit = val(rw) > 0; if (!m[k] || (hit && !m[k].hit)) m[k] = { c, hit }; });
+  rows.forEach(rw => { const c = rc[rw.id]; if (!c) return; const k = rw.code.replace(/\s/g, ''), n = val(rw); (m[k] = m[k] || []).push({ c, n }); });
+  Object.values(m).forEach(a => a.sort((x, y) => y.n - x.n));   // highest count first
   return m;
 }
 // colour every station code (and its "(n unit)" / its own "เครื่องที่ X ..." line) with that station's colour
 function colorize(cfg, sec, d, html) {
-  const m = codeColors(cfg, sec, d), col = k => m[k.replace(/\s/g, '')]?.c;
+  const m = codeColors(cfg, sec, d), col = (k, n) => { const a = m[k.replace(/\s/g, '')]; if (!a) return; return ((n !== undefined && a.find(x => x.n === n)) || a[0]).c; };
   return html.split('<br>').map(line => {
     const cl = line.match(/^- จุดติดตั้งสี(\S+)/), cd = cl && colorDefs(cfg).find(x => x.name === cl[1]);
     if (cd) return `<span style="color:${cd.c}">${line}</span>`;
-    const one = line.match(/^(เครื่องที่ )(\d{1,3}\s?[A-Z])(?![A-Za-z])/);
-    if (one && col(one[2])) return `<span style="color:${col(one[2])}">${line}</span>`;
-    return line.replace(/(?<![0-9A-Za-z#])(\d{1,3}\s?[A-Z])(?![A-Za-z0-9])( \(\d+ [^)<]*\))?/g, (a, k) => col(k) ? `<span style="color:${col(k)}">${a}</span>` : a);
+    const one = line.match(/^(เครื่องที่ )(\d{1,3}\s?[A-Z])(?![A-Za-z])(?:.*?(\d+) ตัว)?/);
+    if (one && col(one[2])) return `<span style="color:${col(one[2], one[3] !== undefined ? +one[3] : undefined)}">${line}</span>`;
+    return line.replace(/(?<![0-9A-Za-z#])(\d{1,3}\s?[A-Z])(?![A-Za-z0-9])( \((\d+) [^)<]*\))?/g, (a, k, _, n) => col(k) ? `<span style="color:${col(k, n !== undefined ? +n : undefined)}">${a}</span>` : a);
   }).join('<br>');
 }
 const colorBreakHtml = (cfg, sec, d) => colorBreak(cfg, sec, d).map(x => `<div style="color:${x.c}">- ${esc(x.txt)}</div>`).join('');
@@ -185,6 +186,10 @@ async function importResults(cfg, siteId) {
   cfg.resultsImport = '2026-10';
   return true;
 }
+// a bracket like "(เก็บผล 16/10/2569)" / "(เก็บผลวันที่ 9/10/69)" belongs to that month only
+function tagMonth(t) { const x = String(t || '').match(/เก็บผล[^()]*?(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{2,4})/); if (!x) return null; let y = +x[3]; if (y < 100) y += 2500; if (y > 2400) y -= 543; return `${y}-${String(+x[2]).padStart(2, '0')}`; }
+const tagFor = (t, m = curMonth()) => { const tm = tagMonth(t); return !tm || !m || tm === m ? (t || '') : ''; };
+const stripTags = (t, m = curMonth()) => String(t || '').replace(/\s*\(เก็บผล[^()]*\)/g, x => tagFor(x, m) ? x : '').trim();
 const roundDates = md => String((md && md.serviceDates) || '').split(/\s*,\s*/).filter(Boolean);
 const curMonth = () => (S.report && S.report.month) || '';
 // a station is listed from rw.since to rw.until (YYYY-MM); outside that window it has moved away
@@ -497,7 +502,7 @@ function renderSecEditor() {
   let table;
   if (sec.type === 'ilt') {
     table = `<div style="overflow:auto"><table class="inp"><thead><tr><th>No.</th><th>พื้นที่ทำบริการ</th>${INSECTS.map(x => `<th style="min-width:60px">${x}</th>`).join('')}<th>รวม</th><th title="ทำความสะอาด">ทำความ<br>สะอาด</th><th title="ตรวจเช็คหลอดไฟ">เช็ค<br>หลอดไฟ</th><th title="เปลี่ยนแผ่นกาว">เปลี่ยน<br>แผ่นกาว</th></tr></thead><tbody>
-      ${rows.map(r => { const x = d.v[r.id] || {}; const c = x.c || []; return `<tr><td class="code">${esc(r.code)}</td><td class="loc small">${locRich(r)} <span class="red">${esc(r.tag || '')}</span></td>
+      ${rows.map(r => { const x = d.v[r.id] || {}; const c = x.c || []; return `<tr><td class="code">${esc(r.code)}</td><td class="loc small">${locRich(r)} <span class="red">${esc(tagFor(r.tag))}</span></td>
         ${INSECTS.map((_, i) => `<td><input type="number" min="0" step="1" data-ilt="${r.id}" data-i="${i}" value="${c[i] ?? ''}" placeholder="-"></td>`).join('')}
         <td class="prev" data-rt="${r.id}"><b>${sum(c)}</b></td>
         ${['clean', 'bulb', 'glue'].map(f => `<td style="text-align:center"><input type="checkbox" data-chk="${r.id}" data-f="${f}" ${x[f] ? 'checked' : ''}></td>`).join('')}
@@ -507,7 +512,7 @@ function renderSecEditor() {
       <div class="row" style="margin-top:8px"><button class="btn sm" id="fillZero">ใส่ 0 ในช่องที่ว่าง</button><button class="btn sm" id="chkAll">✓ ทำความสะอาด/เช็คหลอดไฟ ทุกเครื่อง</button><span class="small muted">ค่าฐานคำนวณ % = ${sec.base || '-'} (แก้ได้ที่ ⚙️ ตั้งค่า)</span></div>`;
   } else {
     table = `<table class="inp"><thead><tr><th>รหัส</th><th>ตำแหน่งติดตั้ง</th><th>เดือนก่อน<br><span class="small">${monthShort(prevKey)}</span></th><th>${monthShort(S.report.month)}<br><span class="small">(${t.unit})</span></th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td class="code">${esc(r.code)}</td><td class="loc">${locRich(r)} <span class="red">${esc(r.tag || '')}</span></td><td class="prev">${prev[r.id] ?? '-'}</td>
+      ${rows.map(r => `<tr><td class="code">${esc(r.code)}</td><td class="loc">${locRich(r)} <span class="red">${esc(tagFor(r.tag))}</span></td><td class="prev">${prev[r.id] ?? '-'}</td>
         <td style="text-align:center"><input type="number" min="0" step="1" data-v="${r.id}" value="${d.v[r.id] ?? ''}" placeholder="-"></td></tr>`).join('')}
       </tbody></table>
       <div class="field" style="margin-top:8px"><label>หมายเหตุ <button class="btn sm" data-tnreset type="button">↺ ข้อความอัตโนมัติ</button></label><textarea data-tf="tableNote" spellcheck="true" lang="th" rows="3">${esc(String((d || {}).tableNote || '').trim() ? d.tableNote : autoTableNote(S.cfg, sec, S.data))}</textarea></div>
@@ -910,7 +915,7 @@ function buildReport(el) {
   // ---- page renderers (orientation P = portrait, default landscape) ----
   const S2 = id => findSec(cfg, id), A2 = sec => cfg.areas.find(a => a.sections.includes(sec));
   const lblOf = sec => `${sec.title} — ${A2(sec).name}`;
-  const locHtml = sec => rw => locRich(rw) + (rw.tag ? ` <span class="red">${esc(rw.tag)}</span>` : '');
+  const locHtml = sec => rw => locRich(rw) + (tagFor(rw.tag) ? ` <span class="red">${esc(tagFor(rw.tag))}</span>` : '');
   const rowSt = rw => (cfg.rowColors || {})[rw.id] ? `style="color:${cfg.rowColors[rw.id]}"` : '';   // purple/pink/green per original report
   const countData = sec => {
     const c = calc(cfg, sec, d), rows = secRows(cfg, sec, 'fy'), sv = m => secVals(cfg, sec, year[m] || {});
@@ -931,8 +936,8 @@ function buildReport(el) {
   };
   const P = {
     area: a => html += page(`<div style="text-align:center;padding-top:80mm"><div style="font-size:30px;font-weight:700">รายงานปฏิบัติงานกำจัดสัตว์พาหะ</div><div style="font-size:30px;font-weight:700;margin:6mm 0">${esc(cfg.name)}</div><div style="font-size:30px;font-weight:700">${esc(cfg.areas.find(x => x.id === a).name)}</div></div>`, { sec: 'area_' + a, label: 'หน้าพื้นที่', cls: 'P' }),
-    dev: (ids, set) => {
-      const secs = ids.map(S2), area = A2(secs[0]), m = r.month, dates = roundDates(md);
+    dev: (ids, set, areaId) => {
+      const secs = ids.map(S2), area = (areaId && cfg.areas.find(a => a.id === areaId)) || A2(secs[0]), m = r.month, dates = roundDates(md);
       // split pages only in a month where a station moved; otherwise round 1 page is skipped and round 2 is the normal list
       const moving = secs.some(sec => (sec.rows || []).some(rw => effSet(rw, m)));
       if (set && !moving) { if (set === 1) return; set = 0; }
@@ -945,9 +950,17 @@ function buildReport(el) {
         + colorLegend(cfg, used) + (note ? `<div class="rnote" style="color:#ff0000;font-weight:700;margin-top:6px">${note}</div>` : ''),
         { sec: 'dev_' + ids.join('_') + (set ? '_' + set : ''), label: 'รายการอุปกรณ์ ' + secs.map(x => x.title).join(', '), cls: 'P' });
     },
+    lay: (areaId, kind, round) => {
+      const a = cfg.areas.find(x => x.id === areaId); if (!a) return;
+      const moving = a.sections.some(sec => (srcSec(cfg, sec).rows || []).some(rw => effSet(rw, r.month)));
+      if (round === 1 && !moving) return;
+      const d0 = roundDates(md)[0] || '\u0000', isBait = l => /เหยื่อพิษ/.test(l.title || '');
+      (cfg.layouts || []).forEach((l, i) => { if (l.area !== areaId || (kind === 'bait') !== isBait(l)) return;
+        if (moving && ((round === 1) !== String(l.title || '').includes(d0))) return; P.layout(i); });
+    },
     layout: i => { const l = (cfg.layouts || [])[i]; if (!l || (l.month && l.month !== r.month)) return; const an = (cfg.areas.find(a => a.id === l.area) || {}).name || '';
-      if (cfg.layoutBare) { html += page(`<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:186mm;border:0;display:block;margin:0 auto">`, { sec: 'layout_' + i, label: 'แผนผัง: ' + l.title }); return; }
-      html += page(pageHead(l.title, an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:148mm">
+      if (cfg.layoutBare) { html += page(`<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:186mm;border:0;display:block;margin:0 auto">`, { sec: 'layout_' + i, label: 'แผนผัง: ' + stripTags(l.title) }); return; }
+      html += page(pageHead(stripTags(l.title), an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:148mm">
       <div class="small" style="margin-top:4px">ผู้จัดทำ (Organizer): ${esc(md.preparedBy || cfg.preparedBy || '')} · ผู้อนุมัติ (Approver): ${esc(md.approver || cfg.approver || '')} · ลูกค้า (Customer): ${r.approved_by ? esc(r.approved_by) : '................................'}</div>`, { sec: 'layout_' + i, label: 'แผนผัง: ' + l.title }); },
     table: (id, withChart) => {
       const sec = S2(id), t = TYPES[sec.type], k = countData(sec), area = A2(sec), ci = months.indexOf(r.month);
@@ -1072,18 +1085,18 @@ function buildReport(el) {
   const ORDER = {
     pel: [['table', 'pG', 1], ['summary', ['pG']], ['table', 'pH', 1], ['summary', ['pH']], ['iltTable', 'pF', 'P', 0, 0], ['iltMach', 'pF', 0, 3, 'P'], ['iltYear', 'pF'], ['iltBar', 'pF', 'P'], ['summary', ['pF']],
       ['table', 'pL', 1], ['summary', ['pL']], ['dev', ['pH', 'pG', 'pF', 'pL'], 1], ['layout', 2], ['layout', 3], ['dev', ['pH', 'pG', 'pF', 'pL'], 2], ['layout', 0], ['layout', 1], ['photos']],
-    dental: [['area', 'food'], ['dev', ['fB', 'fA'], 1], ['layout', 0], ['dev', ['fB', 'fA'], 2], ['layout', 1], ['table', 'fA'], ['table', 'fB'], ['chart', 'fA'], ['chart', 'fB'], ['summary', ['fA', 'fB']],
+    dental: [['area', 'food'], ['dev', ['fB', 'fA'], 1], ['lay', 'food', 'bait', 1], ['dev', ['fB', 'fA'], 2], ['lay', 'food', 'bait', 2], ['table', 'fA'], ['table', 'fB'], ['chart', 'fA'], ['chart', 'fB'], ['summary', ['fA', 'fB']],
       ['table', 'fG', 1], ['summary', ['fG']], ['table', 'fL'], ['chart', 'fL'], ['summary', ['fL']], ['table', 'fH'], ['chart', 'fH'], ['summary', ['fH']],
       ['iltTable', 'fF'], ['iltMach', 'fF', 0, 4], ['iltMach', 'fF', 4, 4], ['iltMach', 'fF', 8, 4], ['iltYear', 'fF'], ['iltBar', 'fF'], ['summary', ['fF']],
-      ...[2, 3, 4, 5, 6].map(i => ['layout', i]), ['dev', ['fH'], 1], ['dev', ['fF', 'fG', 'fL'], 1], ...[7, 8, 9, 10, 11].map(i => ['layout', i]), ['dev', ['fH'], 2], ['dev', ['fF', 'fG', 'fL'], 2],
-      ['area', 'med'], ['dev', ['fB', 'fA'], 1], ['layout', 12], ['dev', ['fB', 'fA'], 2], ['layout', 13], ['table', 'mA'], ['table', 'mB'], ['chart', 'mA'], ['chart', 'mB'], ['summary', ['mA', 'mB']],
+      ['lay', 'food', 'floor', 1], ['dev', ['fH'], 1], ['dev', ['fF', 'fG', 'fL'], 1], ['lay', 'food', 'floor', 2], ['dev', ['fH'], 2], ['dev', ['fF', 'fG', 'fL'], 2],
+      ['area', 'med'], ['dev', ['fB', 'fA'], 1, 'med'], ['lay', 'med', 'bait', 1], ['dev', ['fB', 'fA'], 2, 'med'], ['lay', 'med', 'bait', 2], ['table', 'mA'], ['table', 'mB'], ['chart', 'mA'], ['chart', 'mB'], ['summary', ['mA', 'mB']],
       ['table', 'mG', 1], ['summary', ['mG']], ['table', 'mH'], ['chart', 'mH'], ['summary', ['mH']], ['iltTable', 'mF'], ['iltMach', 'mF', 0, 4], ['iltMach', 'mF', 4, 4], ['iltMach', 'mF', 8, 4], ['iltYear', 'mF'], ['iltBar', 'mF'], ['summary', ['mF']],
-      ['table', 'mL', 1], ['summary', ['mL']], ['dev', ['mG', 'mF'], 1], ['dev', ['mH'], 1], ['dev', ['mL'], 1], ...[14, 15, 16, 17, 18, 19, 20, 21, 22, 23].map(i => ['layout', i]), ['dev', ['mH'], 2], ['dev', ['mF', 'mG'], 2], ['dev', ['mL'], 2], ['photos']]
+      ['table', 'mL', 1], ['summary', ['mL']], ['dev', ['mG', 'mF'], 1], ['dev', ['mH'], 1], ['dev', ['mL'], 1], ['lay', 'med', 'floor', 1], ['lay', 'med', 'floor', 2], ['dev', ['mH'], 2], ['dev', ['mF', 'mG'], 2], ['dev', ['mL'], 2], ['photos']]
   };
   // shortcut: sites other than pel/dental get a generic order (areas → tables → summaries → devices → layouts)
   const order = ORDER[s.id] || [...allSections(cfg).flatMap(({ sec }) => sec.type === 'ilt' ? [['iltTable', sec.id], ['iltMach', sec.id, 0, 4], ['iltYear', sec.id], ['iltBar', sec.id], ['summary', [sec.id]]] : [['table', sec.id, 1], ['summary', [sec.id]]]),
     ...cfg.areas.map(a => ['dev', a.sections.filter(x => !x.same).map(x => x.id)]), ...L((cfg.layouts || []).length).map(i => ['layout', i]), ['photos']];
-  order.forEach(([fn, ...args]) => { if (fn === 'dev' || fn === 'summary' ? args[0].every(S2) : (fn === 'area' || fn === 'layout' || fn === 'photos' || S2(args[0]))) P[fn](...args); });
+  order.forEach(([fn, ...args]) => { if (fn === 'dev' || fn === 'summary' ? args[0].every(S2) : (fn === 'area' || fn === 'layout' || fn === 'lay' || fn === 'photos' || S2(args[0]))) P[fn](...args); });
   if (cfg.wordMap) Object.entries(cfg.wordMap).forEach(([k, v]) => { const pre = v.slice(0, v.indexOf(k)); html = html.replace(new RegExp((pre ? '(?<!' + pre + ')' : '') + k, 'g'), v); });
   el.innerHTML = html;
   let pn = 0; $$('.page', el).forEach(pg => { const sc = pg.dataset.sec || ''; if (sc === 'cover' || sc.startsWith('area_')) return; pn++; pg.insertAdjacentHTML('beforeend', `<div class="pgno">${pn}</div>`); });
