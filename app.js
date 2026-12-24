@@ -304,6 +304,15 @@ function qAgg(id, i) {
       if (c.cat) { const a = out.row[k] || (out.row[k] = INSECTS.map(() => 0)); INSECTS.forEach((_, j) => { a[j] += Number(p.c[j]) || 0; }); if (p.total > 0) out.hitM[k] = (out.hitM[k] || 0) + 1; }
       else { out.row[k] = (out.row[k] || 0) + p.n; if (p.n > 0) out.hitM[k] = (out.hitM[k] || 0) + 1; } });
     if (c.cat) c.cat.forEach((n, j) => { out.cat[j] += n; }); });
+  // numbers typed on the quarterly entry page replace the monthly sums for that station (current quarter only)
+  const ov = i === Q.qi && Q.rec && Q.rec.sec && Q.rec.sec[id] && Q.rec.sec[id].v;
+  if (ov && out.has && Object.keys(ov).length) {
+    const cat = Array.isArray(Object.values(out.row)[0]) || Object.values(ov).some(Array.isArray);
+    Object.entries(ov).forEach(([k, x]) => { out.row[k] = cat ? INSECTS.map((_, j) => Number((x || [])[j]) || 0) : Number(x) || 0;
+      const tot = cat ? sum(out.row[k]) : out.row[k]; if (tot > 0) out.hitM[k] = out.hitM[k] || 1; else delete out.hitM[k]; });
+    if (cat) { out.cat = INSECTS.map((_, j) => sum(Object.values(out.row).map(a => a[j] || 0))); out.total = sum(out.cat); }
+    else out.total = sum(Object.values(out.row));
+  }
   out.pct = out.has && out.denom ? out.total / out.denom * 100 : null;
   return out;
 }
@@ -384,7 +393,7 @@ function renderList() {
       <td><b>${repLabel(r.month)}</b></td><td>${stBadge(r.status)}</td>
       <td>${r.open_notes ? `<span class="badge st-revise">โน้ตค้าง ${r.open_notes}</span>` : r.all_notes ? `<span class="muted small">โน้ต ${r.all_notes} (แก้แล้ว)</span>` : '<span class="muted small">-</span>'}</td>
       <td class="small muted">${r.sent_at ? 'ส่งเมื่อ ' + thDate(r.sent_at) : 'แก้ไขล่าสุด ' + thDate(r.updated_at)}${r.approved_at ? '<br>ตรวจแล้ว ' + thDate(r.approved_at) : ''}</td>
-      <td style="text-align:right">${adv ? (isQ(r.month) ? `<button class="btn sm pri" data-view="${r.id}">📊 เปิดรายงานไตรมาส</button>` : `<button class="btn sm pri" data-edit="${r.id}">✏️ กรอก/แก้ไข</button> <button class="btn sm" data-view="${r.id}">👁 ดูรายงาน</button>`)
+      <td style="text-align:right">${adv ? (isQ(r.month) ? `<button class="btn sm pri" data-edit="${r.id}">✏️ กรอก/แก้ไข</button> <button class="btn sm" data-view="${r.id}">👁 ดู</button>` : `<button class="btn sm pri" data-edit="${r.id}">✏️ กรอก/แก้ไข</button> <button class="btn sm" data-view="${r.id}">👁 ดูรายงาน</button>`)
       : `<button class="btn sm pri" data-view="${r.id}">ตรวจรายงาน</button>`}</td></tr>`).join('');
   const linkCard = adv ? `<div class="card"><h3>🔗 ลิงก์สำหรับส่งให้ลูกค้า</h3><div class="small muted">ลูกค้าเปิดลิงก์แล้วจะเห็นเฉพาะรายงานที่กด "ส่งถึงลูกค้า" แล้วเท่านั้น ใส่โน้ตขอแก้ไขได้ แต่แก้ข้อมูลรายงานไม่ได้</div>
       ${S.links.map(l => { const u = new URL((l.site === 'pel' ? 'pel.html' : 'dental.html') + '?k=' + l.key, location.href).href; return `<div class="linkbox"><b style="width:170px">${esc(l.label)}</b><input readonly value="${u}"><button class="btn sm" data-copy="${u}">คัดลอก</button></div>`; }).join('')}</div>` : '';
@@ -442,7 +451,7 @@ async function loadReport(id) {
 
 /* ---------------- editor (advance) ---------------- */
 async function openEdit(id) {
-  if (isQ((S.reports.find(x => x.id === id) || {}).month)) return openView(id);
+  if (isQ((S.reports.find(x => x.id === id) || {}).month)) return openQEdit(id);
   app().innerHTML = '<div class="loading">กำลังโหลด...</div>';
   await loadReport(id);
   // local backup restore
@@ -632,7 +641,7 @@ function renderNotesSide() {
      ${n.reply ? `<div class="reply">↳ ${nl(n.reply)}</div>` : ''}
      <div class="row" style="margin-top:6px">${findSec(S.cfg, noteBase(n)) ? `<button class="btn sm" data-go="${noteBase(n)}">ไปที่ส่วนนี้</button>` : ''}
      ${n.resolved ? `<button class="btn sm" data-reopen="${n.id}">เปิดใหม่</button>` : `<button class="btn sm pri" data-res="${n.id}">✓ แก้ไขแล้ว</button>`}<button class="btn sm danger" data-delnote="${n.id}">🗑 ลบ</button></div></div>`).join('');
-  $$('[data-go]', box).forEach(b => b.onclick = () => { S.secId = b.dataset.go; renderEdit(); });
+  $$('[data-go]', box).forEach(b => b.onclick = () => { S.secId = b.dataset.go; S.quarter ? renderQEdit() : renderEdit(); });
   $$('[data-res]', box).forEach(b => b.onclick = async () => {
     const reply = await promptModal('ตอบกลับ / ระบุสิ่งที่แก้ไข', `<div class="field"><label>ข้อความตอบกลับลูกค้า (ไม่บังคับ)</label><textarea id="pmReply" lang="th" placeholder="เช่น แก้ไขตำแหน่งจุด 3H แล้ว"></textarea></div>`, () => $('#pmReply').value, 'ทำเครื่องหมายว่าแก้ไขแล้ว');
     if (reply === null) return;
@@ -794,14 +803,14 @@ async function openView(id, fromEdit, doPrint) {
   const openClient = (r.notes || []).filter(n => !n.resolved).length;
   app().innerHTML = `<div class="wrap" style="max-width:none">
     <div class="actionbar noprint" style="max-width:1280px;margin:0 auto">
-      ${adv ? (S.quarter ? `<button class="btn" id="vList">← รายการรายงาน</button>` : `<button class="btn" id="vBack">← กลับไปแก้ไข</button>`) : (S.reports.length > 1 ? `<button class="btn" id="vList">← รายการรายงาน</button>` : '')}
+      ${adv ? (S.quarter ? `<button class="btn" id="vList">← รายการรายงาน</button><button class="btn" id="vQBack">✏️ กลับไปแก้ไข</button>` : `<button class="btn" id="vBack">← กลับไปแก้ไข</button>`) : (S.reports.length > 1 ? `<button class="btn" id="vList">← รายการรายงาน</button>` : '')}
       <b style="font-size:17px">${S.quarter ? 'รายงานประจำ' + repLabel(S.quarter.key) : 'รายงานประจำเดือน ' + monthLong(r.month)}</b> ${stBadge(r.status)}${S.quarter ? `<span class="small muted">รวมจาก ${S.quarter.months.map(monthLong).join(', ') || '-'}${S.quarter.months.length < 3 ? ' — ยังไม่ครบ 3 เดือน' : ''}</span>` : ''}<span style="flex:1"></span>
-      ${adv ? `${S.quarter ? `${r.status && r.status !== 'draft' ? '<button class="btn" id="vUnsend">↩ ยกเลิกการส่ง</button>' : '<button class="btn" id="vQEdit">✏️ แก้ไขข้อความ</button><button class="btn pri" id="vQSave" style="display:none">💾 บันทึกข้อความ</button><button class="btn" id="vQCancel" style="display:none">ยกเลิกแก้ไข</button>'}<button class="btn" id="vSendQ">📤 ${r.status && r.status !== 'draft' ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button>` : ''}<button class="btn pri" id="vPdf">📄 ส่งออก PDF</button>` : `<button class="btn" id="vNoteG">📝 โน้ตภาพรวม</button><button class="btn" id="vNotes">💬 โน้ตทั้งหมด (${(r.notes || []).length})</button>
+      ${adv ? `${S.quarter ? `${r.status && r.status !== 'draft' ? '<button class="btn" id="vUnsend">↩ ยกเลิกการส่ง</button>' : ''}<button class="btn" id="vSendQ">📤 ${r.status && r.status !== 'draft' ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button>` : ''}<button class="btn pri" id="vPdf">📄 ส่งออก PDF</button>` : `<button class="btn" id="vNoteG">📝 โน้ตภาพรวม</button><button class="btn" id="vNotes">💬 โน้ตทั้งหมด (${(r.notes || []).length})</button>
         ${r.status === 'approved' ? `<span class="stamp">✓ ตรวจแล้ว ${thDate(r.approved_at)}</span>` : `<button class="btn pri" id="vApprove" ${openClient ? 'disabled title="ยังมีโน้ตที่รอแก้ไข"' : ''}>✓ ตรวจแล้ว ยืนยันรายงาน</button>`}`}</div>
     ${!adv ? `<div class="noprint" style="max-width:1280px;margin:0 auto 6px" ><div class="card small" style="margin:0;padding:10px 14px">คุณอยู่ในโหมด <b>ผู้ตรวจรายงาน</b> — ไม่สามารถแก้ไขตัวเลขในรายงานได้ หากพบจุดที่ต้องแก้ไข <b>คลิกขวาตรงจุดที่ต้องการแก้</b> แล้วพิมพ์สิ่งที่ต้องการให้แก้ (จะมีหมุด ! แสดงตำแหน่ง) ทีม Advance จะได้รับทันที
       ${openClient ? `<br><span style="color:#a35a00">มีโน้ตรอทีม Advance แก้ไข ${openClient} รายการ</span>` : ''}</div></div>` : ''}
     <div class="report" id="report"></div></div>`;
-  if (adv) { if (S.quarter) { $('#vList').onclick = async () => { S.quarter = null; await loadList(); renderList(); }; $('#vSendQ').onclick = sendQuarter; if ($('#vUnsend')) $('#vUnsend').onclick = () => unsend(S.report.id, () => openView(S.report.id)); if ($('#vQEdit')) qEditBind(); } else $('#vBack').onclick = () => { S.view = 'edit'; renderEdit(); }; $('#vPdf').onclick = printReport; }
+  if (adv) { if (S.quarter) { $('#vList').onclick = async () => { S.quarter = null; await loadList(); renderList(); }; $('#vSendQ').onclick = sendQuarter; if ($('#vUnsend')) $('#vUnsend').onclick = () => unsend(S.report.id, () => openView(S.report.id)); $('#vQBack').onclick = () => renderQEdit(); } else $('#vBack').onclick = () => { S.view = 'edit'; renderEdit(); }; $('#vPdf').onclick = printReport; }
   else {
     const vl = $('#vList'); if (vl) vl.onclick = async () => { S.quarter = null; await loadList(); renderList(); };
     $('#vNoteG').onclick = () => noteModal('general', 'ภาพรวมรายงาน');
@@ -824,7 +833,7 @@ async function pickQuarter() {
 async function openQuarter(fy0, qi) {
   const k = qKey(fy0, qi); let rec = S.reports.find(r => r.month === k);
   if (!rec) { try { rec = await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: k, p_data: { q: { fy0, qi } }, p_send: false }); await loadList(); } catch (e) { toast(e.message, true); return; } }
-  openView(rec.id);
+  openQEdit(rec.id);
 }
 async function prepQuarter(rec) {
   const { fy0, qi } = qParse(rec.month), ms = qMonths(fy0, qi);
@@ -835,6 +844,7 @@ async function prepQuarter(rec) {
   const lm = moved || have[have.length - 1] || ms[2], last = have[have.length - 1];
   const norm = x => { x = x || {}; x.sec = x.sec || {}; x.meta = x.meta || {}; x.photos = []; return x; };
   const data = norm(JSON.parse(JSON.stringify(S.year[lm] || {})));
+  Object.assign(data.meta, (rec.data && rec.data.meta) || {});
   S.report = Object.assign({}, rec, { month: lm, data, notes: rec.notes || [] }); S.data = data; S.cfg = applyCalc(cfgFor(lm), data);
   S.quarter = { fy0, qi, end: ms[2], months: have, key: rec.month, rec: Object.assign({}, rec.data || {}, { q: { fy0, qi } }), last: norm(S.year[last]), label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
 }
@@ -853,9 +863,92 @@ function qEditBind() {
     try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: rec, p_send: false }); toast('บันทึกข้อความแล้ว'); openView(S.report.id); }
     catch (e) { toast(e.message, true); } };
 }
+// ---------- quarterly entry page (same layout as the monthly one) ----------
+const QF = { note: 'หมายเหตุใต้ตาราง', sum: 'สรุป "แสดงว่า" (หน้าสรุปผล)', remark: 'หมายเหตุ (หน้าสรุปผล)', analysis: 'วิเคราะห์ปัญหา', prevent: 'คำแนะนำการป้องกัน', fix: 'การแก้ไขโดย AGA',
+  recAGA: 'การปรับปรุงแก้ไข/ข้อเสนอแนะ — โดย บริษัท แอ๊ดวานซ์ กรุ๊ป เอเซีย จำกัด', recClient: 'การปรับปรุงแก้ไข/ข้อเสนอแนะ — โดย ลูกค้า' };
+function qRecData() { const r = S.quarter.rec; return { q: r.q, meta: r.meta || {}, sec: r.sec || {} }; }
+function qsd(id) { const r = S.quarter.rec; r.sec = r.sec || {}; return r.sec[id] = r.sec[id] || {}; }
+function qMark(on) { S.qdirty = on; const m = $('#dirtyMark'); if (m) m.textContent = on ? '● ยังไม่ได้บันทึก' : ''; }
+// automatic texts = what the report shows with the typed texts taken out (numbers typed here still count)
+function qDefaults() {
+  const r = S.quarter.rec, keep = r.sec; r.sec = {}; Object.entries(keep || {}).forEach(([k, x]) => { if (x && x.v) r.sec[k] = { v: x.v }; });
+  const div = document.createElement('div'); div.style.display = 'none'; document.body.appendChild(div); S.noCharts = true;
+  try { buildReport(div); } finally { S.noCharts = false; r.sec = keep; }
+  const out = {}; div.querySelectorAll('[data-qf]').forEach(e => { if (!(e.dataset.qf in out)) out[e.dataset.qf] = e.innerText.trim(); }); div.remove(); return out;
+}
+async function openQEdit(id) {
+  app().innerHTML = '<div class="loading">กำลังโหลด...</div>';
+  await loadReport(id); S.view = 'edit'; location.hash = 'r=' + id; S.qdirty = false;
+  S.secId = S.secId && findSec(S.cfg, S.secId) ? S.secId : 'meta'; renderQEdit();
+}
+function renderQEdit() {
+  const r = S.report, cfg = S.cfg, Q = S.quarter, sent = r.status && r.status !== 'draft';
+  const openN = (r.notes || []).filter(x => !x.resolved).length;
+  const navSecs = (cfg.areas || []).map(a => `<div class="ar">${esc(a.name)}</div>` + a.sections.map(x => `<a data-nav="${x.id}" class="${S.secId === x.id ? 'on' : ''}">${esc(x.title)}${Object.keys(qsd(x.id)).length ? ' <span class="badge st-draft">แก้</span>' : ''}</a>`).join('')).join('');
+  app().innerHTML = `<div class="wrap">
+   <div class="actionbar"><button class="btn" id="eBack">← รายการ</button>
+     <b style="font-size:17px">${esc(siteObj().id === 'pel' ? 'PEL' : 'มูลนิธิทันตนวัตกรรมฯ')} · ${esc(repLabel(Q.key))}</b> ${stBadge(r.status)}
+     <span class="sp" style="flex:1"></span><span class="small muted" id="dirtyMark"></span>
+     <button class="btn" id="ePreview">👁 ดูตัวอย่าง</button><button class="btn" id="eSave">💾 บันทึกร่าง</button>
+     <button class="btn" id="ePdf">📄 ส่งออก PDF</button>${sent ? '<button class="btn" id="eUnsend">↩ ยกเลิกการส่ง</button>' : ''}<button class="btn pri" id="eSend">📤 ${sent ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button></div>
+   ${sent ? '<div class="card small" style="background:#fff7e6">รายงานนี้ส่งถึงลูกค้าแล้ว — แก้ไขแล้วกด 💾 บันทึกร่าง ลูกค้าจะเห็นทันที หรือกด ↩ ยกเลิกการส่ง ก่อนแก้</div>' : ''}
+   <div class="ed"><div class="nav"><a data-nav="meta" class="${S.secId === 'meta' ? 'on' : ''}">📋 ข้อมูลทั่วไป</a>${navSecs}</div>
+   <div id="edMain"></div>
+   <div class="side"><div class="card"><h3>💬 โน้ตจากลูกค้า ${openN ? `<span class="badge st-revise">ค้าง ${openN}</span>` : ''}</h3><div id="noteList"></div></div></div></div></div>`;
+  const leave = () => !S.qdirty || confirm('ยังไม่ได้บันทึก ต้องการออกหรือไม่?');
+  $('#eBack').onclick = async () => { if (!leave()) return; S.quarter = null; await loadList(); renderList(); };
+  $('#eSave').onclick = () => qSave();
+  $('#eSend').onclick = async () => { if (await qSave(true)) sendQuarter(); };
+  if ($('#eUnsend')) $('#eUnsend').onclick = () => unsend(r.id, () => openQEdit(r.id));
+  $('#ePreview').onclick = () => openView(r.id, true);
+  $('#ePdf').onclick = () => openView(r.id, true, true);
+  $$('[data-nav]').forEach(a => a.onclick = () => { S.secId = a.dataset.nav; renderQEdit(); });
+  try { renderNotesSide(); } catch (e) {}
+  renderQSec(); qMark(S.qdirty);
+}
+function renderQSec() {
+  const m = $('#edMain'), cfg = S.cfg, Q = S.quarter, rec = Q.rec, ms = qMonths(Q.fy0, Q.qi);
+  if (S.secId === 'meta') { rec.meta = rec.meta || {}; const md = S.data.meta;
+    m.innerHTML = `<div class="card"><h2>ข้อมูลทั่วไปของรายงานไตรมาส</h2>
+      <div class="grid2"><div class="field"><label>เลขที่สัญญา</label><input data-meta="contract" value="${esc(md.contract || cfg.contract || '')}"></div>
+      <div class="field"><label>ประจำ</label><input value="${esc(repLabel(Q.key))}" disabled></div>
+      <div class="field"><label>ผู้จัดทำรายงาน</label><input data-meta="preparedBy" value="${esc(md.preparedBy || cfg.preparedBy || '')}"></div>
+      <div class="field"><label>ตำแหน่ง</label><input data-meta="preparedRole" value="${esc(md.preparedRole || cfg.preparedRole || '')}"></div>
+      <div class="field"><label>ผู้อนุมัติ</label><input data-meta="approver" value="${esc(md.approver || cfg.approver || '')}"></div></div>
+      <p class="small muted">ตัวเลขดึงจากรายงานรายเดือน: ${ms.map(x => (S.year[x] ? '✓ ' : '✗ ') + monthLong(x)).join(' · ')} — ถ้าตัวเลขเดือนไหนผิด แก้ที่รายงานเดือนนั้น หรือพิมพ์ทับเฉพาะในไตรมาสนี้ได้ที่หน้าของแต่ละรายการ</p></div>`;
+    $$('[data-meta]', m).forEach(i => i.oninput = () => { rec.meta[i.dataset.meta] = i.value; S.data.meta[i.dataset.meta] = i.value; qMark(true); });
+    return; }
+  const sec = findSec(cfg, S.secId), t = TYPES[sec.type], d = qsd(sec.id), ilt = sec.type === 'ilt';
+  const rows = qOrder(secRows(cfg, sec, 'fy')), mc = ms.map(x => monthCalc(sec.id, x)), cell = (c, rw) => { if (!c) return null; const p = c.per.find(q => q.row.id === rw.id); return p ? (ilt ? p.total : p.n) : 0; };
+  const keep = d.v; delete d.v; const auto = qAgg(sec.id, Q.qi); if (keep) d.v = keep; const ov = d.v || {};
+  const tagOf = rw => qTag(rw) ? ` <span class="red">${esc(qTag(rw))}</span>` : '';
+  let table;
+  if (!auto.has) table = '<p class="muted">ยังไม่มีรายงานรายเดือนในไตรมาสนี้</p>';
+  else if (ilt) table = `<div style="overflow:auto"><table class="inp"><thead><tr><th>No.</th><th>พื้นที่ทำบริการ</th>${ms.map(x => `<th>${monthShort(x)}<br><span class="small">รวม</span></th>`).join('')}${INSECTS.map(x => `<th style="min-width:58px">${x}<br><span class="small">ไตรมาส</span></th>`).join('')}</tr></thead><tbody>
+      ${rows.map(rw => { const a = auto.row[rw.id] || INSECTS.map(() => 0), o = ov[rw.id]; return `<tr><td class="code">${esc(rw.code)}</td><td class="loc small">${locRich(rw)}${tagOf(rw)}</td>${mc.map(c => `<td class="prev">${cell(c, rw) ?? '-'}</td>`).join('')}
+        ${INSECTS.map((_, j) => `<td><input type="number" min="0" step="1" data-qi="${rw.id}" data-j="${j}" value="${o ? (o[j] ?? '') : ''}" placeholder="${a[j] || 0}"></td>`).join('')}</tr>`; }).join('')}</tbody></table></div>`;
+  else table = `<table class="inp"><thead><tr><th>รหัส</th><th>ตำแหน่งติดตั้ง</th>${ms.map(x => `<th>${monthShort(x)}</th>`).join('')}<th>รวมไตรมาส<br><span class="small">(คำนวณ)</span></th><th>แก้เป็น<br><span class="small">(ว่าง = ใช้ค่าคำนวณ)</span></th></tr></thead><tbody>
+      ${rows.map(rw => `<tr><td class="code">${esc(rw.code)}</td><td class="loc">${locRich(rw)}${tagOf(rw)}</td>${mc.map(c => `<td class="prev">${cell(c, rw) ?? '-'}</td>`).join('')}<td class="prev"><b>${auto.row[rw.id] || 0}</b></td>
+        <td style="text-align:center"><input type="number" min="0" step="1" data-qv="${rw.id}" value="${ov[rw.id] ?? ''}" placeholder="${auto.row[rw.id] || 0}"></td></tr>`).join('')}</tbody></table>`;
+  const defs = qDefaults(), fields = Object.keys(QF).filter(f => (sec.id + '|' + f) in defs);
+  m.innerHTML = `<div class="card"><h2>${esc(sec.title)} <span class="small muted">${esc(((allSections(cfg).find(x => x.sec.id === sec.id) || {}).area || {}).name || '')}</span></h2>
+      <p class="small muted">ตัวเลขแต่ละเดือนมาจากรายงานรายเดือน · ช่องสีขาวใช้พิมพ์ทับเฉพาะรายงานไตรมาสนี้ (เว้นว่าง = ใช้ค่าที่คำนวณ)</p>${table}</div>
+    <div class="card"><h3>ข้อความในรายงาน</h3>${fields.map(f => `<div class="field"><label>${QF[f]} <button class="btn sm" type="button" data-qreset="${f}">↺ ข้อความอัตโนมัติ</button></label><textarea data-qt="${f}" spellcheck="true" lang="th" rows="3">${esc(d[f] != null && String(d[f]).trim() !== '' ? d[f] : defs[sec.id + '|' + f])}</textarea></div>`).join('') || '<p class="muted small">ส่วนนี้ไม่มีข้อความให้แก้</p>'}</div>`;
+  $$('[data-qv]', m).forEach(i => i.oninput = () => { d.v = d.v || {}; if (i.value === '') delete d.v[i.dataset.qv]; else d.v[i.dataset.qv] = +i.value; if (!Object.keys(d.v).length) delete d.v; qMark(true); });
+  $$('[data-qi]', m).forEach(i => i.oninput = () => { d.v = d.v || {}; const k = i.dataset.qi, a = auto.row[k] || INSECTS.map(() => 0);
+    const cur = d.v[k] || a.slice(); cur[+i.dataset.j] = i.value === '' ? a[+i.dataset.j] : +i.value; d.v[k] = cur;
+    if (!$$(`[data-qi="${k}"]`, m).some(x => x.value !== '')) delete d.v[k]; if (!Object.keys(d.v).length) delete d.v; qMark(true); });
+  $$('[data-qt]', m).forEach(i => i.oninput = () => { d[i.dataset.qt] = i.value; qMark(true); });
+  $$('[data-qreset]', m).forEach(b => b.onclick = () => { delete d[b.dataset.qreset]; qMark(true); renderQSec(); });
+  $$('textarea', m).forEach(autoGrow);
+}
+async function qSave(quiet) {
+  try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: qRecData(), p_send: false }); qMark(false); if (!quiet) toast('บันทึกร่างแล้ว ✓'); return true; }
+  catch (e) { toast('บันทึกไม่สำเร็จ: ' + e.message, true); return false; }
+}
 async function sendQuarter() {
   if (!confirm('ส่งรายงานไตรมาสนี้ให้ลูกค้าตรวจ?')) return;
-  try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: S.quarter.rec, p_send: true }); toast('ส่งรายงานไตรมาสถึงลูกค้าแล้ว'); await loadList(); openView(S.report.id); }
+  try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: qRecData(), p_send: true }); toast('ส่งรายงานไตรมาสถึงลูกค้าแล้ว'); await loadList(); openView(S.report.id); }
   catch (e) { toast(e.message, true); }
 }
 async function waitImages(root) {
@@ -1148,7 +1241,7 @@ function buildReport(el) {
     noteModal(`${pg.dataset.sec}|${pg.dataset.pg}|${x}|${y}`, pg.dataset.label + (snip ? ` — "${snip}"` : ''));
   });
   $$('[data-pin]', el).forEach(p => p.onclick = () => { const n = S.report.notes.find(x => x.id === p.dataset.pin); noteModal(n.section, n.section_label); });
-  drawCharts(charts);
+  if (!S.noCharts) drawCharts(charts);
 }
 function summaryBlock(secs, d, area) {
   const sec = secs[0], t = TYPES[sec.type], lv = Math.max(...secs.map(x => calc(S.cfg, x, d).lv));
