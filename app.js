@@ -279,6 +279,10 @@ const repLabel = m => { if (!isQ(m)) return monthLong(m); const { fy0, qi } = qP
 function qTag(rw) { const tm = tagMonth(rw.tag), Q = S.quarter; if (!tm || !Q || !qMonths(Q.fy0, Q.qi).includes(tm)) return '';
   const dt = (String(rw.tag).match(/\d{1,2}\s*\/\s*\d{1,2}\s*\/\s*\d{2,4}/) || [''])[0].replace(/\s/g, '');
   return rw.set === 1 || rw.until ? `(เก็บผลวันที่ ${dt})` : `(เก็บผลตั้งแต่ ${dt} เป็นต้นไป)`; }
+// quarterly tables: when a code has an old and a new spot, the old one (collected first, e.g. 9/10) comes before the new one (16/10)
+function qOrder(rows) { const first = {}; rows.forEach((r, i) => { if (!(r.code in first)) first[r.code] = i; });
+  const old = r => (r.set === 1 || r.until) ? 0 : 1;
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => first[a.r.code] - first[b.r.code] || old(a.r) - old(b.r) || a.i - b.i).map(x => x.r); }
 const qOf = m => Math.floor(fyMonths(m).indexOf(m) / 3);
 const qMonths = (fy0, i) => fyMonths(fy0).slice(i * 3, i * 3 + 3);
 const qRange = (fy0, i) => { const ms = qMonths(fy0, i); return `${TH_MS[ym(ms[0]).m - 1]} - ${TH_MS[ym(ms[2]).m - 1]} ${String(ym(ms[2]).y + 543).slice(2)}`; };
@@ -465,7 +469,7 @@ function renderEdit() {
      <b style="font-size:17px">${esc(siteObj().id === 'pel' ? 'PEL' : 'มูลนิธิทันตนวัตกรรมฯ')} · ${monthLong(r.month)}</b> ${stBadge(r.status)}
      <span class="sp" style="flex:1"></span><span class="small muted" id="dirtyMark"></span>
      <button class="btn" id="eCfg" title="ตั้งค่าจุดติดตั้ง/แผนผัง ที่ใช้กับรายงานเดือนนี้และเดือนถัดไป">⚙️ ตั้งค่าเดือนนี้</button><button class="btn" id="eSave">💾 บันทึกร่าง</button><button class="btn" id="ePreview">👁 ดูตัวอย่างรายงาน</button>
-     <button class="btn" id="ePdf">📄 ส่งออก PDF</button><button class="btn pri" id="eSend">📤 ส่งถึงลูกค้า</button></div>
+     <button class="btn" id="ePdf">📄 ส่งออก PDF</button>${r.status && r.status !== 'draft' ? '<button class="btn" id="eUnsend">↩ ยกเลิกการส่ง</button>' : ''}<button class="btn pri" id="eSend">📤 ส่งถึงลูกค้า</button></div>
    <div class="ed"><div class="nav"><a data-nav="meta" class="${S.secId === 'meta' ? 'on' : ''}">📋 ข้อมูลทั่วไป</a>${navSecs}
      <div class="ar">อื่นๆ</div><a data-nav="photos" class="${S.secId === 'photos' ? 'on' : ''}">📷 รายงานสำรวจปัญหา (รูปภาพ) <span class="badge st-draft">${S.data.photos.length}</span></a></div>
    <div id="edMain"></div>
@@ -474,6 +478,7 @@ function renderEdit() {
   $('#eBack').onclick = async () => { if (S.dirty && !confirm('ยังไม่ได้บันทึก ต้องการออกหรือไม่?')) return; await loadList(); renderList(); };
   $('#eSave').onclick = () => save(false);
   $('#eSend').onclick = send;
+  if ($('#eUnsend')) $('#eUnsend').onclick = () => unsend(r.id, () => openEdit(r.id));
   $('#ePreview').onclick = () => openView(r.id, true);
   $('#ePdf').onclick = () => openView(r.id, true, true);
   $$('[data-nav]').forEach(a => a.onclick = () => { S.secId = a.dataset.nav; renderEdit(); window.scrollTo(0, 0); });
@@ -791,12 +796,12 @@ async function openView(id, fromEdit, doPrint) {
     <div class="actionbar noprint" style="max-width:1280px;margin:0 auto">
       ${adv ? (S.quarter ? `<button class="btn" id="vList">← รายการรายงาน</button>` : `<button class="btn" id="vBack">← กลับไปแก้ไข</button>`) : (S.reports.length > 1 ? `<button class="btn" id="vList">← รายการรายงาน</button>` : '')}
       <b style="font-size:17px">${S.quarter ? 'รายงานประจำ' + repLabel(S.quarter.key) : 'รายงานประจำเดือน ' + monthLong(r.month)}</b> ${stBadge(r.status)}${S.quarter ? `<span class="small muted">รวมจาก ${S.quarter.months.map(monthLong).join(', ') || '-'}${S.quarter.months.length < 3 ? ' — ยังไม่ครบ 3 เดือน' : ''}</span>` : ''}<span style="flex:1"></span>
-      ${adv ? `${S.quarter ? `<button class="btn" id="vSendQ">📤 ${r.status && r.status !== 'draft' ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button>` : ''}<button class="btn pri" id="vPdf">📄 ส่งออก PDF</button>` : `<button class="btn" id="vNoteG">📝 โน้ตภาพรวม</button><button class="btn" id="vNotes">💬 โน้ตทั้งหมด (${(r.notes || []).length})</button>
+      ${adv ? `${S.quarter ? `${r.status && r.status !== 'draft' ? '<button class="btn" id="vUnsend">↩ ยกเลิกการส่ง</button>' : ''}<button class="btn" id="vSendQ">📤 ${r.status && r.status !== 'draft' ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button>` : ''}<button class="btn pri" id="vPdf">📄 ส่งออก PDF</button>` : `<button class="btn" id="vNoteG">📝 โน้ตภาพรวม</button><button class="btn" id="vNotes">💬 โน้ตทั้งหมด (${(r.notes || []).length})</button>
         ${r.status === 'approved' ? `<span class="stamp">✓ ตรวจแล้ว ${thDate(r.approved_at)}</span>` : `<button class="btn pri" id="vApprove" ${openClient ? 'disabled title="ยังมีโน้ตที่รอแก้ไข"' : ''}>✓ ตรวจแล้ว ยืนยันรายงาน</button>`}`}</div>
     ${!adv ? `<div class="noprint" style="max-width:1280px;margin:0 auto 6px" ><div class="card small" style="margin:0;padding:10px 14px">คุณอยู่ในโหมด <b>ผู้ตรวจรายงาน</b> — ไม่สามารถแก้ไขตัวเลขในรายงานได้ หากพบจุดที่ต้องแก้ไข <b>คลิกขวาตรงจุดที่ต้องการแก้</b> แล้วพิมพ์สิ่งที่ต้องการให้แก้ (จะมีหมุด ! แสดงตำแหน่ง) ทีม Advance จะได้รับทันที
       ${openClient ? `<br><span style="color:#a35a00">มีโน้ตรอทีม Advance แก้ไข ${openClient} รายการ</span>` : ''}</div></div>` : ''}
     <div class="report" id="report"></div></div>`;
-  if (adv) { if (S.quarter) { $('#vList').onclick = async () => { S.quarter = null; await loadList(); renderList(); }; $('#vSendQ').onclick = sendQuarter; } else $('#vBack').onclick = () => { S.view = 'edit'; renderEdit(); }; $('#vPdf').onclick = printReport; }
+  if (adv) { if (S.quarter) { $('#vList').onclick = async () => { S.quarter = null; await loadList(); renderList(); }; $('#vSendQ').onclick = sendQuarter; if ($('#vUnsend')) $('#vUnsend').onclick = () => unsend(S.report.id, () => openView(S.report.id)); } else $('#vBack').onclick = () => { S.view = 'edit'; renderEdit(); }; $('#vPdf').onclick = printReport; }
   else {
     const vl = $('#vList'); if (vl) vl.onclick = async () => { S.quarter = null; await loadList(); renderList(); };
     $('#vNoteG').onclick = () => noteModal('general', 'ภาพรวมรายงาน');
@@ -832,6 +837,11 @@ async function prepQuarter(rec) {
   const data = norm(JSON.parse(JSON.stringify(S.year[lm] || {})));
   S.report = Object.assign({}, rec, { month: lm, data, notes: rec.notes || [] }); S.data = data; S.cfg = applyCalc(cfgFor(lm), data);
   S.quarter = { fy0, qi, end: ms[2], months: have, key: rec.month, last: norm(S.year[last]), label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
+}
+async function unsend(id, after) {
+  if (!confirm('ยกเลิกการส่งรายงานนี้?\nรายงานจะกลับเป็น "ร่าง" ลูกค้าจะมองไม่เห็นจนกว่าจะส่งใหม่ (โน้ตเดิมยังอยู่ครบ และถ้าลูกค้ายืนยันแล้ว การยืนยันจะถูกล้าง)')) return;
+  try { await rpc('pr_unsend', { k: KEY, p_report: id }); toast('ยกเลิกการส่งแล้ว — กลับเป็นร่าง'); await loadList(); after(); }
+  catch (e) { toast(e.message, true); }
 }
 async function sendQuarter() {
   if (!confirm('ส่งรายงานไตรมาสนี้ให้ลูกค้าตรวจ?')) return;
@@ -1050,7 +1060,7 @@ function buildReport(el) {
       return `${t.hitWord} จำนวน ${a.total} ${t.unit} ที่จุด ${hit.map(id => code(id) + (a.row[id] > 1 ? ` (${a.row[id]} ${t.unit})` : '')).join(', ')}\nคิดเป็นร้อยละ ${fmt2(pct)} % ${t.of} จาก${t.trapWord}ทั้งหมด ${st} สถานี (จุด)`; };
     const qLv = sec => level(sec.type, AG(sec.id, Q.qi).pct || 0);
     Object.assign(P, {
-      table: (id, withChart) => { const sec = S2(id), t = TYPES[sec.type], area = A2(sec), rows = secRows(cfg, sec, 'fy');
+      table: (id, withChart) => { const sec = S2(id), t = TYPES[sec.type], area = A2(sec), rows = qOrder(secRows(cfg, sec, 'fy'));
         const rq = rows.map(rw => ({ rw, q: QI.map(i => { const a = AG(id, i); return a.has ? (a.row[rw.id] || 0) : null; }) })).map(x => Object.assign(x, { tot: sum(x.q) }));
         const tq = QI.map(i => AG(id, i).has ? AG(id, i).total : null), hq = QI.map(i => AG(id, i).has ? Object.keys(AG(id, i).hitM).map(k => (rows.find(x => x.id === k) || {}).code).filter((v, j, arr) => v && arr.indexOf(v) === j).length : null);
         const head = `<table class="rt"><thead><tr>${qHead}</tr></thead><tbody>`;
