@@ -190,6 +190,9 @@ async function importResults(cfg, siteId) {
 function tagMonth(t) { const x = String(t || '').match(/เก็บผล[^()]*?(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{2,4})/); if (!x) return null; let y = +x[3]; if (y < 100) y += 2500; if (y > 2400) y -= 543; return `${y}-${String(+x[2]).padStart(2, '0')}`; }
 const tagFor = (t, m = curMonth()) => { const tm = tagMonth(t); return !tm || !m || tm === m ? (t || '') : ''; };
 const stripTags = (t, m = curMonth()) => String(t || '').replace(/\s*\(เก็บผล[^()]*\)/g, x => tagFor(x, m) ? x : '').trim();
+// quarterly report: the layout of the new spots says the date it starts from, e.g. (เก็บผล 16/10/2569 เป็นต้นไป)
+const qLayTitle = (t, md) => { if (!S.quarter) return t; const d0 = (roundDates(md)[0] || '').replace(/\s/g, '');
+  return t.replace(/\(เก็บผล\s*([^()]*?)\s*\)/g, (x, dt) => (d0 && dt.replace(/\s/g, '') === d0) || /เป็นต้นไป/.test(dt) ? x : `(เก็บผล ${dt} เป็นต้นไป)`); };
 const roundDates = md => String((md && md.serviceDates) || '').split(/\s*,\s*/).filter(Boolean);
 const curMonth = () => (S.report && S.report.month) || '';
 // a station is listed from rw.since to rw.until (YYYY-MM); outside that window it has moved away
@@ -681,19 +684,24 @@ function defSettingsMonth() {
   if (open.length) return open[open.length - 1];
   return S.reports[0]?.month ? addMonth(S.reports[0].month, 1) : keyOf(new Date().getFullYear(), new Date().getMonth() + 1);
 }
-function renderSettings(month, backTo) {
+function renderSettings(month, backTo, qk) {
   if (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)) month = defSettingsMonth();
-  S.view = 'settings'; const s = siteObj(); const cfg = clone(cfgFor(month)); delete cfg.byMonth; const stView = {}, stOpen = new Set();
-  const srcKey = cfgKeyFor(month), own = srcKey === month;
-  const later = cfgMonths().filter(k => k > month);
-  const affected = S.reports.map(r => r.month).filter(m => m >= month && !later.some(k => k <= m)).sort();
-  const before = S.reports.map(r => r.month).filter(m => m < month).sort();
-  const goBack = async () => { if (backTo) { await loadList(); openEdit(backTo); } else { await loadList(); renderList(); } };
+  // qk = quarterly report key: the settings are a copy kept on that quarterly report only (monthly reports are not touched)
+  const QS = qk && S.quarter && S.quarter.key === qk ? S.quarter : null; if (qk && !QS) qk = null;
+  S.view = 'settings'; const s = siteObj(); const cfg = clone(QS ? (QS.rec.cfg || QS.baseCfg) : cfgFor(month)); delete cfg.byMonth; const stView = {}, stOpen = new Set();
+  const srcKey = cfgKeyFor(month), own = QS ? !!QS.rec.cfg : srcKey === month;
+  const later = QS ? [] : cfgMonths().filter(k => k > month);
+  const affected = QS ? [] : S.reports.map(r => r.month).filter(m => m >= month && !later.some(k => k <= m) && !isQ(m)).sort();
+  const before = QS ? [] : S.reports.map(r => r.month).filter(m => m < month && !isQ(m)).sort();
+  const goBack = async () => { await loadList(); if (QS) openQEdit(backTo); else if (backTo) openEdit(backTo); else renderList(); };
   const draw = () => {
     app().innerHTML = `<div class="wrap"><div class="actionbar"><button class="btn" id="stBack">← กลับ</button><b>ตั้งค่า: ${esc(s.id === 'pel' ? 'PEL' : s.name)}</b>
-       <label class="row" style="gap:6px;margin-left:12px"><span>ใช้ตั้งแต่รายงานเดือน</span><input type="month" id="stMonth" value="${month}"></label><span style="flex:1"></span>
-       ${own ? `<button class="btn danger" id="stDelVer" title="ลบชุดตั้งค่าของเดือนนี้ แล้วกลับไปใช้ชุดของเดือนก่อนหน้า">ลบชุดตั้งค่าเดือนนี้</button>` : ''}<button class="btn pri" id="stSave">💾 บันทึกการตั้งค่า</button></div>
-     <div class="card small" style="border-left:4px solid var(--g)">
+       ${QS ? `<b style="margin-left:8px">· ${esc(repLabel(QS.key))}</b><span style="flex:1"></span>` : `<label class="row" style="gap:6px;margin-left:12px"><span>ใช้ตั้งแต่รายงานเดือน</span><input type="month" id="stMonth" value="${month}"></label><span style="flex:1"></span>`}
+       ${own ? `<button class="btn danger" id="stDelVer" title="${QS ? 'ลบการตั้งค่าเฉพาะไตรมาสนี้ แล้วกลับไปใช้ค่าตามรายงานรายเดือน' : 'ลบชุดตั้งค่าของเดือนนี้ แล้วกลับไปใช้ชุดของเดือนก่อนหน้า'}">${QS ? 'ลบการตั้งค่าไตรมาสนี้' : 'ลบชุดตั้งค่าเดือนนี้'}</button>` : ''}<button class="btn pri" id="stSave">💾 บันทึกการตั้งค่า</button></div>
+     ${QS ? `<div class="card small" style="border-left:4px solid var(--g)"><div>📅 การตั้งค่าชุดนี้ใช้กับ <b>รายงาน${esc(repLabel(QS.key))}</b> เท่านั้น — รายงานรายเดือนและไตรมาสอื่น <b>ไม่ถูกเปลี่ยน</b></div>
+       <div class="muted">${own ? 'กำลังแก้ชุดตั้งค่าของไตรมาสนี้' : `ยังไม่มีชุดตั้งค่าของไตรมาสนี้ — ดึงค่าเริ่มต้นมาจากการตั้งค่าเดือน ${monthLong(month)} เมื่อกดบันทึกจะสร้างชุดของไตรมาสนี้`}</div>
+       <div class="muted">ตัวเลขในตารางยังคำนวณจากรายงานรายเดือน · ส่วนที่ใช้ค่านี้: ชื่อหัวข้อ/พื้นที่ รายชื่อจุดและวงเล็บ สีจุด แผนผัง และข้อมูลสัญญา</div></div>` : ''}
+     <div class="card small" style="border-left:4px solid var(--g);${QS ? 'display:none' : ''}">
        <div>📅 การตั้งค่าชุดนี้จะใช้กับรายงานเดือน <b>${monthLong(month)}</b> เป็นต้นไป${affected.length ? ` — รายงานที่มีอยู่และจะใช้ค่านี้: <b>${affected.map(monthLong).join(', ')}</b>` : ''}</div>
        <div class="muted">${own ? 'กำลังแก้ชุดตั้งค่าของเดือนนี้' : `ยังไม่มีชุดตั้งค่าของเดือนนี้ — ดึงค่าเริ่มต้นมาจาก${srcKey ? 'ชุดตั้งค่าเดือน ' + monthLong(srcKey) : 'การตั้งค่าเดิม'} เมื่อกดบันทึกจะสร้างชุดใหม่ของเดือนนี้`}
        ${before.length ? ` · รายงานเดือนก่อนหน้า (${before.map(monthLong).join(', ')}) <b>ไม่ถูกเปลี่ยน</b>` : ''}</div>
@@ -725,13 +733,19 @@ function renderSettings(month, backTo) {
        <div class="row"><label class="btn sm">เปลี่ยนรูป<input type="file" accept="image/*" hidden data-lyimg="${i}"></label><span style="flex:1"></span><button class="btn sm danger" data-lydel="${i}">ลบ</button></div></div>`).join('')}</div>
        <label class="btn" style="margin-top:10px">＋ เพิ่มแผนผัง<input type="file" accept="image/*" hidden id="lyAdd"></label></div></div>`;
     $('#stBack').onclick = goBack;
-    $('#stMonth').onchange = e => { const v = e.target.value; if (!v) return; if (!confirm('เปลี่ยนเดือน? ค่าที่แก้ไว้แต่ยังไม่บันทึกจะหายไป')) { e.target.value = month; return; } renderSettings(v, backTo); };
+    if ($('#stMonth')) $('#stMonth').onchange = e => { const v = e.target.value; if (!v) return; if (!confirm('เปลี่ยนเดือน? ค่าที่แก้ไว้แต่ยังไม่บันทึกจะหายไป')) { e.target.value = month; return; } renderSettings(v, backTo); };
     $('#stSave').onclick = async () => {
+      if (QS) { const prev = QS.rec.cfg; QS.rec.cfg = clone(cfg);
+        try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: QS.key, p_data: qRecData(), p_send: false }); toast(`บันทึกการตั้งค่า${repLabel(QS.key)} แล้ว ✓`); goBack(); }
+        catch (e) { QS.rec.cfg = prev; toast(e.message, true); } return; }
       if (later.length && !confirm(`ชุดตั้งค่าเดือน ${later.map(monthLong).join(', ')} จะถูกแทนด้วยค่านี้ ยืนยันหรือไม่?`)) return;
       const nb = clone(s.config); nb.byMonth = nb.byMonth || {}; later.forEach(k => delete nb.byMonth[k]);
       nb.byMonth[month] = clone(cfg);
       try { await rpc('pr_save_site', { k: KEY, p_site: s.id, p_config: nb }); s.config = nb; toast(`บันทึกการตั้งค่า (ใช้ตั้งแต่ ${monthLong(month)}) แล้ว ✓`); goBack(); } catch (e) { toast(e.message, true); } };
     const dv = $('#stDelVer'); if (dv) dv.onclick = async () => {
+      if (QS) { if (!confirm('ลบการตั้งค่าเฉพาะไตรมาสนี้? รายงานไตรมาสจะกลับไปใช้การตั้งค่าตามรายงานรายเดือน')) return; const prev = QS.rec.cfg; delete QS.rec.cfg;
+        try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: QS.key, p_data: qRecData(), p_send: false }); toast('ลบการตั้งค่าไตรมาสแล้ว'); goBack(); }
+        catch (e) { QS.rec.cfg = prev; toast(e.message, true); } return; }
       if (!confirm(`ลบชุดตั้งค่าเดือน ${monthLong(month)}? รายงานเดือนนี้จะกลับไปใช้ค่าของเดือนก่อนหน้า`)) return;
       const nb = clone(s.config); delete nb.byMonth[month]; if (!Object.keys(nb.byMonth).length) delete nb.byMonth;
       try { await rpc('pr_save_site', { k: KEY, p_site: s.id, p_config: nb }); s.config = nb; toast('ลบชุดตั้งค่าแล้ว'); renderSettings(month, backTo); } catch (e) { toast(e.message, true); } };
@@ -845,8 +859,8 @@ async function prepQuarter(rec) {
   const norm = x => { x = x || {}; x.sec = x.sec || {}; x.meta = x.meta || {}; x.photos = []; return x; };
   const data = norm(JSON.parse(JSON.stringify(S.year[lm] || {})));
   Object.assign(data.meta, (rec.data && rec.data.meta) || {});
-  S.report = Object.assign({}, rec, { month: lm, data, notes: rec.notes || [] }); S.data = data; S.cfg = applyCalc(cfgFor(lm), data);
-  S.quarter = { fy0, qi, end: ms[2], months: have, key: rec.month, rec: Object.assign({}, rec.data || {}, { q: { fy0, qi } }), last: norm(S.year[last]), label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
+  S.report = Object.assign({}, rec, { month: lm, data, notes: rec.notes || [] }); S.data = data; S.cfg = applyCalc((rec.data && rec.data.cfg) || cfgFor(lm), data);
+  S.quarter = { fy0, qi, end: ms[2], months: have, key: rec.month, id: rec.id, baseCfg: cfgFor(lm), rec: Object.assign({}, rec.data || {}, { q: { fy0, qi } }), last: norm(S.year[last]), label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
 }
 async function unsend(id, after) {
   if (!confirm('ยกเลิกการส่งรายงานนี้?\nรายงานจะกลับเป็น "ร่าง" ลูกค้าจะมองไม่เห็นจนกว่าจะส่งใหม่ (โน้ตเดิมยังอยู่ครบ และถ้าลูกค้ายืนยันแล้ว การยืนยันจะถูกล้าง)')) return;
@@ -866,7 +880,7 @@ function qEditBind() {
 // ---------- quarterly entry page (same layout as the monthly one) ----------
 const QF = { note: 'หมายเหตุใต้ตาราง', sum: 'สรุป "แสดงว่า" (หน้าสรุปผล)', remark: 'หมายเหตุ (หน้าสรุปผล)', analysis: 'วิเคราะห์ปัญหา', prevent: 'คำแนะนำการป้องกัน', fix: 'การแก้ไขโดย AGA',
   recAGA: 'การปรับปรุงแก้ไข/ข้อเสนอแนะ — โดย บริษัท แอ๊ดวานซ์ กรุ๊ป เอเซีย จำกัด', recClient: 'การปรับปรุงแก้ไข/ข้อเสนอแนะ — โดย ลูกค้า' };
-function qRecData() { const r = S.quarter.rec; return { q: r.q, meta: r.meta || {}, sec: r.sec || {} }; }
+function qRecData() { const r = S.quarter.rec, o = { q: r.q, meta: r.meta || {}, sec: r.sec || {} }; if (r.cfg) o.cfg = r.cfg; return o; }
 function qsd(id) { const r = S.quarter.rec; r.sec = r.sec || {}; return r.sec[id] = r.sec[id] || {}; }
 function qMark(on) { S.qdirty = on; const m = $('#dirtyMark'); if (m) m.textContent = on ? '● ยังไม่ได้บันทึก' : ''; }
 // automatic texts = what the report shows with the typed texts taken out (numbers typed here still count)
@@ -889,7 +903,7 @@ function renderQEdit() {
    <div class="actionbar"><button class="btn" id="eBack">← รายการ</button>
      <b style="font-size:17px">${esc(siteObj().id === 'pel' ? 'PEL' : 'มูลนิธิทันตนวัตกรรมฯ')} · ${esc(repLabel(Q.key))}</b> ${stBadge(r.status)}
      <span class="sp" style="flex:1"></span><span class="small muted" id="dirtyMark"></span>
-     <button class="btn" id="ePreview">👁 ดูตัวอย่าง</button><button class="btn" id="eSave">💾 บันทึกร่าง</button>
+     <button class="btn" id="eCfg" title="ตั้งค่าจุดติดตั้ง/แผนผัง เฉพาะรายงานไตรมาสนี้">⚙️ ตั้งค่าไตรมาสนี้${Q.rec.cfg ? ' ✓' : ''}</button><button class="btn" id="ePreview">👁 ดูตัวอย่าง</button><button class="btn" id="eSave">💾 บันทึกร่าง</button>
      <button class="btn" id="ePdf">📄 ส่งออก PDF</button>${sent ? '<button class="btn" id="eUnsend">↩ ยกเลิกการส่ง</button>' : ''}<button class="btn pri" id="eSend">📤 ${sent ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button></div>
    ${sent ? '<div class="card small" style="background:#fff7e6">รายงานนี้ส่งถึงลูกค้าแล้ว — แก้ไขแล้วกด 💾 บันทึกร่าง ลูกค้าจะเห็นทันที หรือกด ↩ ยกเลิกการส่ง ก่อนแก้</div>' : ''}
    <div class="ed"><div class="nav"><a data-nav="meta" class="${S.secId === 'meta' ? 'on' : ''}">📋 ข้อมูลทั่วไป</a>${navSecs}</div>
@@ -898,6 +912,7 @@ function renderQEdit() {
   const leave = () => !S.qdirty || confirm('ยังไม่ได้บันทึก ต้องการออกหรือไม่?');
   $('#eBack').onclick = async () => { if (!leave()) return; S.quarter = null; await loadList(); renderList(); };
   $('#eSave').onclick = () => qSave();
+  $('#eCfg').onclick = () => { if (S.qdirty) { toast('กรุณากด 💾 บันทึกร่าง ก่อนเข้าตั้งค่า', true); return; } renderSettings(r.month, Q.id, Q.key); };
   $('#eSend').onclick = async () => { if (await qSave(true)) sendQuarter(); };
   if ($('#eUnsend')) $('#eUnsend').onclick = () => unsend(r.id, () => openQEdit(r.id));
   $('#ePreview').onclick = () => openView(r.id, true);
@@ -1090,7 +1105,7 @@ function buildReport(el) {
     },
     layout: i => { const l = (cfg.layouts || [])[i]; if (!l || (l.month && l.month !== r.month)) return; const an = (cfg.areas.find(a => a.id === l.area) || {}).name || '';
       if (cfg.layoutBare) { html += page(`<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:186mm;border:0;display:block;margin:0 auto">`, { sec: 'layout_' + i, label: 'แผนผัง: ' + stripTags(l.title) }); return; }
-      html += page(pageHead(stripTags(l.title), an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:148mm">
+      html += page(pageHead(qLayTitle(stripTags(l.title), md), an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:148mm">
       <div class="small" style="margin-top:4px">ผู้จัดทำ (Organizer): ${esc(md.preparedBy || cfg.preparedBy || '')} · ผู้อนุมัติ (Approver): ${esc(md.approver || cfg.approver || '')} · ลูกค้า (Customer): ${r.approved_by ? esc(r.approved_by) : '................................'}</div>`, { sec: 'layout_' + i, label: 'แผนผัง: ' + l.title }); },
     table: (id, withChart) => {
       const sec = S2(id), t = TYPES[sec.type], k = countData(sec), area = A2(sec), ci = months.indexOf(r.month);
