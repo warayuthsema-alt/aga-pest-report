@@ -281,7 +281,7 @@ const repLabel = m => { if (!isQ(m)) return monthLong(m); const { fy0, qi } = qP
 // how the quarterly table names a station whose bracket falls in this quarter: old spot = that day only, new spot = from that day on
 function qTag(rw) { const tm = tagMonth(rw.tag), Q = S.quarter; if (!tm || !Q || !qMonths(Q.fy0, Q.qi).includes(tm)) return '';
   const dt = (String(rw.tag).match(/\d{1,2}\s*\/\s*\d{1,2}\s*\/\s*\d{2,4}/) || [''])[0].replace(/\s/g, '');
-  return rw.set === 1 || rw.until ? `(เก็บผลวันที่ ${dt})` : `(เก็บผลตั้งแต่ ${dt} เป็นต้นไป)`; }
+  return `(เก็บผลวันที่ ${dt})`; }   // "เป็นต้นไป" only on layouts, not on station names
 // quarterly tables: when a code has an old and a new spot, the old one (collected first, e.g. 9/10) comes before the new one (16/10)
 function qOrder(rows) { const first = {}; rows.forEach((r, i) => { if (!(r.code in first)) first[r.code] = i; });
   const old = r => (r.set === 1 || r.until) ? 0 : 1;
