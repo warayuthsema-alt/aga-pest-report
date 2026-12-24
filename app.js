@@ -1104,7 +1104,10 @@ function buildReport(el) {
         if (moving && ((round === 1) !== String(l.title || '').includes(d0))) return; P.layout(i); });
     },
     layout: i => { const l = (cfg.layouts || [])[i]; if (!l || (l.month && l.month !== r.month)) return; const an = (cfg.areas.find(a => a.id === l.area) || {}).name || '';
-      if (cfg.layoutBare) { html += page(`<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:186mm;border:0;display:block;margin:0 auto">`, { sec: 'layout_' + i, label: 'แผนผัง: ' + stripTags(l.title) }); return; }
+      if (cfg.layoutBare) { const d2 = S.quarter && !/เดิม/.test(l.title || '') && roundDates(md)[1];
+        const img = `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:186mm;border:0;display:block;margin:0 auto">`;
+        // quarterly report: the current layout says from when it applies (the old one already says "Layout เดิม เก็บผลวันที่ …" in its picture)
+        html += page(d2 ? `<div style="position:relative;width:fit-content;margin:0 auto">${img}<div style="position:absolute;left:2.4%;top:82.5%;color:#ff0000;font-size:9.5px;font-family:'TH Sarabun New',Sarabun,serif">* Layout ปัจจุบัน เก็บผลตั้งแต่วันที่ ${esc(d2)} เป็นต้นไป</div></div>` : img, { sec: 'layout_' + i, label: 'แผนผัง: ' + stripTags(l.title) }); return; }
       html += page(pageHead(qLayTitle(stripTags(l.title), md), an, true) + `<img class="layout-img" src="${esc(l.src)}" loading="eager" style="max-height:148mm">
       <div class="small" style="margin-top:4px">ผู้จัดทำ (Organizer): ${esc(md.preparedBy || cfg.preparedBy || '')} · ผู้อนุมัติ (Approver): ${esc(md.approver || cfg.approver || '')} · ลูกค้า (Customer): ${r.approved_by ? esc(r.approved_by) : '................................'}</div>`, { sec: 'layout_' + i, label: 'แผนผัง: ' + l.title }); },
     table: (id, withChart) => {
