@@ -796,12 +796,12 @@ async function openView(id, fromEdit, doPrint) {
     <div class="actionbar noprint" style="max-width:1280px;margin:0 auto">
       ${adv ? (S.quarter ? `<button class="btn" id="vList">← รายการรายงาน</button>` : `<button class="btn" id="vBack">← กลับไปแก้ไข</button>`) : (S.reports.length > 1 ? `<button class="btn" id="vList">← รายการรายงาน</button>` : '')}
       <b style="font-size:17px">${S.quarter ? 'รายงานประจำ' + repLabel(S.quarter.key) : 'รายงานประจำเดือน ' + monthLong(r.month)}</b> ${stBadge(r.status)}${S.quarter ? `<span class="small muted">รวมจาก ${S.quarter.months.map(monthLong).join(', ') || '-'}${S.quarter.months.length < 3 ? ' — ยังไม่ครบ 3 เดือน' : ''}</span>` : ''}<span style="flex:1"></span>
-      ${adv ? `${S.quarter ? `${r.status && r.status !== 'draft' ? '<button class="btn" id="vUnsend">↩ ยกเลิกการส่ง</button>' : ''}<button class="btn" id="vSendQ">📤 ${r.status && r.status !== 'draft' ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button>` : ''}<button class="btn pri" id="vPdf">📄 ส่งออก PDF</button>` : `<button class="btn" id="vNoteG">📝 โน้ตภาพรวม</button><button class="btn" id="vNotes">💬 โน้ตทั้งหมด (${(r.notes || []).length})</button>
+      ${adv ? `${S.quarter ? `${r.status && r.status !== 'draft' ? '<button class="btn" id="vUnsend">↩ ยกเลิกการส่ง</button>' : '<button class="btn" id="vQEdit">✏️ แก้ไขข้อความ</button><button class="btn pri" id="vQSave" style="display:none">💾 บันทึกข้อความ</button><button class="btn" id="vQCancel" style="display:none">ยกเลิกแก้ไข</button>'}<button class="btn" id="vSendQ">📤 ${r.status && r.status !== 'draft' ? 'ส่งให้ลูกค้าอีกครั้ง' : 'ส่งถึงลูกค้า'}</button>` : ''}<button class="btn pri" id="vPdf">📄 ส่งออก PDF</button>` : `<button class="btn" id="vNoteG">📝 โน้ตภาพรวม</button><button class="btn" id="vNotes">💬 โน้ตทั้งหมด (${(r.notes || []).length})</button>
         ${r.status === 'approved' ? `<span class="stamp">✓ ตรวจแล้ว ${thDate(r.approved_at)}</span>` : `<button class="btn pri" id="vApprove" ${openClient ? 'disabled title="ยังมีโน้ตที่รอแก้ไข"' : ''}>✓ ตรวจแล้ว ยืนยันรายงาน</button>`}`}</div>
     ${!adv ? `<div class="noprint" style="max-width:1280px;margin:0 auto 6px" ><div class="card small" style="margin:0;padding:10px 14px">คุณอยู่ในโหมด <b>ผู้ตรวจรายงาน</b> — ไม่สามารถแก้ไขตัวเลขในรายงานได้ หากพบจุดที่ต้องแก้ไข <b>คลิกขวาตรงจุดที่ต้องการแก้</b> แล้วพิมพ์สิ่งที่ต้องการให้แก้ (จะมีหมุด ! แสดงตำแหน่ง) ทีม Advance จะได้รับทันที
       ${openClient ? `<br><span style="color:#a35a00">มีโน้ตรอทีม Advance แก้ไข ${openClient} รายการ</span>` : ''}</div></div>` : ''}
     <div class="report" id="report"></div></div>`;
-  if (adv) { if (S.quarter) { $('#vList').onclick = async () => { S.quarter = null; await loadList(); renderList(); }; $('#vSendQ').onclick = sendQuarter; if ($('#vUnsend')) $('#vUnsend').onclick = () => unsend(S.report.id, () => openView(S.report.id)); } else $('#vBack').onclick = () => { S.view = 'edit'; renderEdit(); }; $('#vPdf').onclick = printReport; }
+  if (adv) { if (S.quarter) { $('#vList').onclick = async () => { S.quarter = null; await loadList(); renderList(); }; $('#vSendQ').onclick = sendQuarter; if ($('#vUnsend')) $('#vUnsend').onclick = () => unsend(S.report.id, () => openView(S.report.id)); if ($('#vQEdit')) qEditBind(); } else $('#vBack').onclick = () => { S.view = 'edit'; renderEdit(); }; $('#vPdf').onclick = printReport; }
   else {
     const vl = $('#vList'); if (vl) vl.onclick = async () => { S.quarter = null; await loadList(); renderList(); };
     $('#vNoteG').onclick = () => noteModal('general', 'ภาพรวมรายงาน');
@@ -836,16 +836,26 @@ async function prepQuarter(rec) {
   const norm = x => { x = x || {}; x.sec = x.sec || {}; x.meta = x.meta || {}; x.photos = []; return x; };
   const data = norm(JSON.parse(JSON.stringify(S.year[lm] || {})));
   S.report = Object.assign({}, rec, { month: lm, data, notes: rec.notes || [] }); S.data = data; S.cfg = applyCalc(cfgFor(lm), data);
-  S.quarter = { fy0, qi, end: ms[2], months: have, key: rec.month, last: norm(S.year[last]), label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
+  S.quarter = { fy0, qi, end: ms[2], months: have, key: rec.month, rec: Object.assign({}, rec.data || {}, { q: { fy0, qi } }), last: norm(S.year[last]), label: `ประจำไตรมาส ${qi + 1} ${qRange(fy0, qi)}` };
 }
 async function unsend(id, after) {
   if (!confirm('ยกเลิกการส่งรายงานนี้?\nรายงานจะกลับเป็น "ร่าง" ลูกค้าจะมองไม่เห็นจนกว่าจะส่งใหม่ (โน้ตเดิมยังอยู่ครบ และถ้าลูกค้ายืนยันแล้ว การยืนยันจะถูกล้าง)')) return;
   try { await rpc('pr_unsend', { k: KEY, p_report: id }); toast('ยกเลิกการส่งแล้ว — กลับเป็นร่าง'); await loadList(); after(); }
   catch (e) { toast(e.message, true); }
 }
+// quarterly report text editing (draft only): edit the notes/summaries in place on the report, saved as overrides on the quarter record
+function qEditBind() {
+  const els = () => [...document.querySelectorAll('#report [data-qf]')], tog = on => { $('#vQEdit').style.display = on ? 'none' : ''; $('#vQSave').style.display = $('#vQCancel').style.display = on ? '' : 'none'; $('#report').classList.toggle('qedit', on); };
+  $('#vQEdit').onclick = () => { els().forEach(e => { e.contentEditable = 'true'; e.oninput = () => e.dataset.ch = '1'; }); tog(true); toast('คลิกที่ข้อความที่มีกรอบสีส้มเพื่อแก้ไข · ลบข้อความจนว่าง = กลับเป็นข้อความอัตโนมัติ'); };
+  $('#vQCancel').onclick = () => openView(S.report.id);
+  $('#vQSave').onclick = async () => { const rec = S.quarter.rec; rec.sec = rec.sec || {};
+    els().filter(e => e.dataset.ch).forEach(e => { const [id, f] = e.dataset.qf.split('|'), v = e.innerText.replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim(); rec.sec[id] = rec.sec[id] || {}; if (v) rec.sec[id][f] = v; else delete rec.sec[id][f]; });
+    try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: rec, p_send: false }); toast('บันทึกข้อความแล้ว'); openView(S.report.id); }
+    catch (e) { toast(e.message, true); } };
+}
 async function sendQuarter() {
   if (!confirm('ส่งรายงานไตรมาสนี้ให้ลูกค้าตรวจ?')) return;
-  try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: { q: { fy0: S.quarter.fy0, qi: S.quarter.qi } }, p_send: true }); toast('ส่งรายงานไตรมาสถึงลูกค้าแล้ว'); await loadList(); openView(S.report.id); }
+  try { await rpc('pr_save_report', { k: KEY, p_site: S.siteId, p_month: S.quarter.key, p_data: S.quarter.rec, p_send: true }); toast('ส่งรายงานไตรมาสถึงลูกค้าแล้ว'); await loadList(); openView(S.report.id); }
   catch (e) { toast(e.message, true); }
 }
 async function waitImages(root) {
@@ -1042,6 +1052,8 @@ function buildReport(el) {
   }
   if (S.quarter) {
     const Q = S.quarter, QI = [0, 1, 2, 3], qa = {}, AG = (id, i) => (qa[id + i] = qa[id + i] || qAgg(id, i)), dT = Q.last || d;
+    const QD = (Q.rec && Q.rec.sec) || {}, qv = (id, f, def) => { const o = QD[id] && QD[id][f]; return o != null && String(o).trim() !== '' ? o : def; };
+    const qf = (id, f) => ` data-qf="${id}|${f}"`;
     const qLoc = rw => locRich(rw) + (qTag(rw) ? ` <span class="red">${esc(qTag(rw))}</span>` : '');
     const qHead = `<th rowspan="2" style="width:48px">หมายเลข<br>สถานี</th><th rowspan="2">พื้นที่</th><th colspan="4" class="mo">${fyLabel(Q.fy0)}</th><th rowspan="2">รวม</th></tr><tr>${QI.map(i => `<th class="mo ${i === Q.qi ? 'cur' : ''}">ไตรมาส ${i + 1}<br><span class="small">${qRange(Q.fy0, i)}</span></th>`).join('')}`;
     const qPctAll = id => { const a = QI.map(i => AG(id, i)), t = sum(a.map(x => x.total)), dn = sum(a.map(x => x.denom)); return dn ? t / dn * 100 : 0; };
@@ -1068,7 +1080,7 @@ function buildReport(el) {
         const foot = `<tr class="tot"><td colspan="2">${esc(t.totalLabel)}</td>${tq.map(v => `<td>${v ?? ''}</td>`).join('')}<td>${sum(tq)}</td></tr>
           ${sec.type === 'bait' ? `<tr class="tot"><td colspan="2">จำนวนสถานีที่ถูกกัดแทะ (จาก ${sec.stations} สถานี)</td>${hq.map(v => `<td>${v ?? ''}</td>`).join('')}<td></td></tr>` : ''}
           <tr class="pct"><td colspan="2">คิดเป็นร้อยละ (${esc(t.of)})</td>${QI.map(i => `<td>${AG(id, i).pct === null ? '' : fmt2(AG(id, i).pct)}</td>`).join('')}<td>${fmt2(qPctAll(id))}</td></tr></tbody></table>`;
-        const note = `<div class="rnote"><b>หมายเหตุ :</b> ${colorize(cfg, sec, d, nl(qNote(sec)))}</div>`;
+        const note = `<div class="rnote"><b>หมายเหตุ :</b> <span${qf(id, 'note')}>${colorize(cfg, sec, d, nl(qv(id, 'note', qNote(sec))))}</span></div>`;
         const PER = 20, chunks = []; for (let i = 0; i < rq.length; i += PER) chunks.push(rq.slice(i, i + PER));
         chunks.forEach((ch, i) => { const last = i === chunks.length - 1;
           html += page((i ? '' : pageHead(sec.report || t.report, area.name)) + head + ch.map(rowHtml).join('') + (last ? foot + note + (withChart && rq.length <= 12 ? qChart(sec) : '') : '</tbody></table>'), { sec: sec.id, label: lblOf(sec) }); }); },
@@ -1079,11 +1091,11 @@ function buildReport(el) {
           <div class="sumblk"><div class="k n">จำนวนสถานี</div><div class="v">${x.stations} สถานี</div>
           <div class="k n">จำนวนการตรวจเช็ค</div><div class="v">${x.checks || 2} ครั้ง/เดือน (ตรวจเช็ครอบบริการ และรอบติดตามผล) · ${a.months} เดือน</div>
           <div class="k">สรุป</div><div class="v">การเข้าทำบริการ ประจำไตรมาส ${Q.qi + 1} ${qRange(Q.fy0, Q.qi)} (รอบบริการ และรอบติดตามผล)</div>
-          <div class="k n">แสดงว่า</div><div class="v">${colorize(cfg, x, d, nl(txt)).replace(/(ระดับความเสี่ยง\S+)/, '<b>$1</b>')}</div>
-          <div class="k">หมายเหตุ</div><div class="v">${nl(secText(x, dT, 'remark'))}</div></div>`; }).join('');
+          <div class="k n">แสดงว่า</div><div class="v"${qf(x.id, 'sum')}>${colorize(cfg, x, d, nl(qv(x.id, 'sum', txt))).replace(/(ระดับความเสี่ยง\S+)/, '<b>$1</b>')}</div>
+          <div class="k">หมายเหตุ</div><div class="v"${qf(x.id, 'remark')}>${nl(qv(x.id, 'remark', secText(x, dT, 'remark')))}</div></div>`; }).join('');
         html += page(pageHead('', null, true) + blk + `
-          <div class="recs"><b><u>การปรับปรุงแก้ไข/ข้อเสนอแนะ</u></b><div class="who">โดย บริษัท แอ๊ดวานซ์ กรุ๊ป เอเซีย จำกัด</div><div class="txt">${nl(secText(sec, dT, 'recAGA'))}</div>
-          <div class="who">โดย ${esc(cfg.name)}</div><div class="txt">${nl(secText(sec, dT, 'recClient'))}</div></div>
+          <div class="recs"><b><u>การปรับปรุงแก้ไข/ข้อเสนอแนะ</u></b><div class="who">โดย บริษัท แอ๊ดวานซ์ กรุ๊ป เอเซีย จำกัด</div><div class="txt"${qf(sec.id, 'recAGA')}>${nl(qv(sec.id, 'recAGA', secText(sec, dT, 'recAGA')))}</div>
+          <div class="who">โดย ${esc(cfg.name)}</div><div class="txt"${qf(sec.id, 'recClient')}>${nl(qv(sec.id, 'recClient', secText(sec, dT, 'recClient')))}</div></div>
           <div class="sumh" style="margin-top:8px"><u>เกณฑ์กำหนดความเสี่ยงในพื้นที่ ${esc(t.critName)}</u></div>
           <table class="crit"><thead><tr><th style="width:44px">ลำดับ</th><th style="width:100px">%</th><th style="width:80px">ระดับความเสี่ยง</th><th>การประเมิน</th></tr></thead><tbody>
           ${[0, 1, 2, 3].map(i => `<tr class="${i === lv ? 'on' : ''}"><td class="lv">${i + 1}</td><td class="lv">${critRange(sec.type, i)}</td><td class="lv">${LV_NAME[i]}</td><td>${CRIT_DESC[i]}</td></tr>`).join('')}</tbody></table>`,
@@ -1094,7 +1106,7 @@ function buildReport(el) {
           ${per.map(p => `<tr ${rowSt(p.rw)}><td><b>${esc(p.rw.code)}</b></td><td class="l">${qLoc(p.rw)}</td>${p.c.map(n => `<td>${n}</td>`).join('')}<td><b>${p.total}</b></td></tr>`).join('')}
           <tr class="tot"><td colspan="2">รวม</td>${a.cat.map(n => `<td>${n}</td>`).join('')}<td>${a.total}</td></tr>
           <tr class="pct"><td colspan="11">คิดเป็นร้อยละ (ของการติดทั้งหมด)</td><td>${a.pct === null ? '' : fmt2(a.pct)}</td></tr></tbody></table>`;
-        html += page(pageHead(TYPES.ilt.report + ' ' + area.name, null) + tbl + `<div class="rnote"><b>หมายเหตุ :</b> ${nl(qNote(sec))}</div>`, { sec: sec.id, label: lblOf(sec), cls: o === 'P' ? 'P' : '' }); },
+        html += page(pageHead(TYPES.ilt.report + ' ' + area.name, null) + tbl + `<div class="rnote"><b>หมายเหตุ :</b> <span${qf(id, 'note')}>${nl(qv(id, 'note', qNote(sec)))}</span></div>`, { sec: sec.id, label: lblOf(sec), cls: o === 'P' ? 'P' : '' }); },
       iltMach: (id, from, n, o) => { if (from) return; const sec = S2(id);
         html += page(pageHead('กราฟสรุปการตรวจติดตามแมลง ' + Q.label, A2(sec).name) + qChart(sec, 'กราฟแสดงผลเครื่องดักแมลง รายไตรมาส (%)'), { sec: 'qilt_' + sec.id, label: lblOf(sec), cls: o === 'P' ? 'P' : '' }); },
       iltBar: (id, o) => { const sec = S2(id), area = A2(sec), a = AG(id, Q.qi), rows = secRows(cfg, sec, 'fy').filter(rw => a.row[rw.id]), gid = 'qbar_' + sec.id + '_' + PAGE_NO;
@@ -1102,9 +1114,9 @@ function buildReport(el) {
         const top = rows.map(rw => ({ rw, t: sum(a.row[rw.id]) })).filter(x => x.t > 0).sort((x, y) => y.t - x.t).slice(0, 3), st = secRows(cfg, sec).length;
         const an = [`สรุปประจำไตรมาส ${Q.qi + 1} ${qRange(Q.fy0, Q.qi)} จากการตรวจจำนวน ${st} เครื่อง พบทั้งหมด ${a.total} ตัว`].concat(top.length ? [`จุดติดตั้งเครื่องที่ ${top.map(x => x.rw.code).join(', ')} มีแมลงติดมากที่สุด ตามลำดับ`, ...top.map(x => `เครื่องที่ ${x.rw.code} มีแมลงติดกับดักทั้งหมด ${x.t} ตัว`), `ทีม AGA ต้องเฝ้าระวังบริเวณเครื่องที่ ${top[0].rw.code} มากที่สุด เนื่องจากพบแมลงติดกับดักมากกว่าจุดอื่น`] : ['ไม่พบแมลงติดเครื่องดักแมลงในไตรมาสนี้']).join('\n');
         html += page(pageHead(`กราฟสรุปผลเครื่องดักแมลง ประจำไตรมาสที่ ${Q.qi + 1} ${qRange(Q.fy0, Q.qi)}`, 'ทำบริการ ณ ' + area.name, true) + `<div class="chartbox"><canvas id="${gid}"></canvas></div>`
-          + `<div class="sumblk" style="margin-top:8px"><div class="k">วิเคราะห์ปัญหา</div><div class="v">${colorize(cfg, sec, d, nl(an))}</div>
-             <div class="k">คำแนะนำการป้องกัน</div><div class="v">${nl(dT.sec[sec.id]?.prevent ?? '1. แนะนำปิดประตูทุกครั้งเมื่อไม่ใช้งาน เพื่อช่วยลดปัญหาแมลงบินเข้าสู่พื้นที่\n2. การสุขาภิบาลทำความสะอาด เช่น การล้างพื้นในจุดทิ้งขยะหรือโรงอาหาร')}</div>
-             <div class="k">การแก้ไขโดย AGA</div><div class="v">${nl(dT.sec[sec.id]?.fix ?? 'รูปแบบการแก้ไขปัญหาแมลง ได้แก่\n1. ฉีดพ่นสารเคมีกำจัดตัวหนอนและตัวเต็มวัย\n2. การอบละอองเคมี\n3. การอบควันเคมีรอบนอก เช่น ท่อระบายน้ำ จุดทิ้งขยะ และตามพุ่มไม้\n4. แผ่นกาวเหนียวหรือริบบิ้นกาว')}</div></div>`, { sec: 'bar_' + sec.id, label: 'กราฟสรุปเครื่องดักแมลง ' + area.name, cls: o === 'P' ? 'P' : '' }); },
+          + `<div class="sumblk" style="margin-top:8px"><div class="k">วิเคราะห์ปัญหา</div><div class="v"${qf(id, 'analysis')}>${colorize(cfg, sec, d, nl(qv(id, 'analysis', an)))}</div>
+             <div class="k">คำแนะนำการป้องกัน</div><div class="v"${qf(id, 'prevent')}>${nl(qv(id, 'prevent', dT.sec[sec.id]?.prevent ?? '1. แนะนำปิดประตูทุกครั้งเมื่อไม่ใช้งาน เพื่อช่วยลดปัญหาแมลงบินเข้าสู่พื้นที่\n2. การสุขาภิบาลทำความสะอาด เช่น การล้างพื้นในจุดทิ้งขยะหรือโรงอาหาร'))}</div>
+             <div class="k">การแก้ไขโดย AGA</div><div class="v"${qf(id, 'fix')}>${nl(qv(id, 'fix', dT.sec[sec.id]?.fix ?? 'รูปแบบการแก้ไขปัญหาแมลง ได้แก่\n1. ฉีดพ่นสารเคมีกำจัดตัวหนอนและตัวเต็มวัย\n2. การอบละอองเคมี\n3. การอบควันเคมีรอบนอก เช่น ท่อระบายน้ำ จุดทิ้งขยะ และตามพุ่มไม้\n4. แผ่นกาวเหนียวหรือริบบิ้นกาว'))}</div></div>`, { sec: 'bar_' + sec.id, label: 'กราฟสรุปเครื่องดักแมลง ' + area.name, cls: o === 'P' ? 'P' : '' }); },
       photos: () => {}
     });
   }
